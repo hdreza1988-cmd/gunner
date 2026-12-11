@@ -1,0 +1,17 @@
+{
+  "name": "Military Survival",
+  "short_name": "MilSurvival",
+  "description": "2D tactical military survival shooter with infinite procedural biomes and modular progression.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0B0E11",
+  "theme_color": "#0B0E11",
+  "icons": [
+    {
+      "src": "/src/assets/images/operator_portrait_1796998171525.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}

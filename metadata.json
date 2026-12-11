@@ -1,0 +1,6 @@
+{
+  "name": "Military Survival",
+  "description": "Top-down 2D tactical military survival shooter with infinite procedural biomes, modular equipment sets, weapon upgrades, boss stages, and persistent progression.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,187 @@
+import { Crosshair } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { GameSettings } from '../types/game';
+
+interface MobileControlsProps {
+  settings: GameSettings;
+  onMoveVector: (vx: number, vy: number) => void;
+  onFireHeld: (held: boolean) => void;
+}
+
+export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileControlsProps) {
+  const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const [joyKnob, setJoyKnob] = useState({ dx: 0, dy: 0 });
+  const [touchMoveOrigin, setTouchMoveOrigin] = useState<{ x: number; y: number } | null>(null);
+  const [touchMoveKnob, setTouchMoveKnob] = useState({ dx: 0, dy: 0 });
+
+  const movePointerIdRef = useRef<number | null>(null);
+  const joyOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const firePointerIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    setIsTouchDevice(hasTouch);
+  }, []);
+
+  const layout = settings.mobileLayout;
+  const mode = settings.mobileMode;
+
+  // Show touch controls on touch devices OR when user picks Touch-to-Move / Custom mode to test
+  const showControls = isTouchDevice || mode === 'touch_to_move' || mode === 'custom';
+  if (!showControls) return null;
+
+  const joyPos = layout.swapped
+    ? { left: `${layout.fireX}%`, top: `${layout.fireY}%` }
+    : { left: `${layout.joystickX}%`, top: `${layout.joystickY}%` };
+  const firePos = layout.swapped
+    ? { left: `${layout.joystickX}%`, top: `${layout.joystickY}%` }
+    : { left: `${layout.fireX}%`, top: `${layout.fireY}%` };
+
+  const maxRadius = 46 * layout.scale;
+
+  const handleTouchAreaDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (mode !== 'touch_to_move') return;
+    // Ignore if target is a button or fire control
+    if ((e.target as HTMLElement).closest('button')) return;
+    if (movePointerIdRef.current !== null) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    movePointerIdRef.current = e.pointerId;
+    joyOriginRef.current = { x: e.clientX, y: e.clientY };
+    setTouchMoveOrigin({ x: e.clientX, y: e.clientY });
+    setTouchMoveKnob({ dx: 0, dy: 0 });
+    onMoveVector(0, 0);
+  };
+
+  const handleTouchAreaMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (mode !== 'touch_to_move' || movePointerIdRef.current !== e.pointerId) return;
+    const rawDx = e.clientX - joyOriginRef.current.x;
+    const rawDy = e.clientY - joyOriginRef.current.y;
+    const dist = Math.hypot(rawDx, rawDy);
+    const maxDrag = 52 / Math.max(0.5, layout.sensitivity);
+    const clampedDist = Math.min(dist, maxDrag);
+    const angle = Math.atan2(rawDy, rawDx);
+    const nx = dist > 4 ? (Math.cos(angle) * clampedDist) / maxDrag : 0;
+    const ny = dist > 4 ? (Math.sin(angle) * clampedDist) / maxDrag : 0;
+    setTouchMoveKnob({ dx: Math.cos(angle) * Math.min(dist, 36), dy: Math.sin(angle) * Math.min(dist, 36) });
+    onMoveVector(nx, ny);
+  };
+
+  const handleTouchAreaUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (movePointerIdRef.current === e.pointerId) {
+      movePointerIdRef.current = null;
+      setTouchMoveOrigin(null);
+      setTouchMoveKnob({ dx: 0, dy: 0 });
+      onMoveVector(0, 0);
+    }
+  };
+
+  const handleJoystickDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    movePointerIdRef.current = e.pointerId;
+    const rect = e.currentTarget.getBoundingClientRect();
+    joyOriginRef.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  };
+
+  const handleJoystickMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (movePointerIdRef.current !== e.pointerId) return;
+    const dx = e.clientX - joyOriginRef.current.x;
+    const dy = e.clientY - joyOriginRef.current.y;
+    const dist = Math.hypot(dx, dy);
+    const clamped = Math.min(dist, maxRadius);
+    const ang = Math.atan2(dy, dx);
+    const kx = Math.cos(ang) * clamped;
+    const ky = Math.sin(ang) * clamped;
+    setJoyKnob({ dx: kx, dy: ky });
+    const sens = layout.sensitivity;
+    const vx = dist > 4 ? Math.max(-1, Math.min(1, (kx / maxRadius) * sens)) : 0;
+    const vy = dist > 4 ? Math.max(-1, Math.min(1, (ky / maxRadius) * sens)) : 0;
+    onMoveVector(vx, vy);
+  };
+
+  const handleJoystickUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (movePointerIdRef.current === e.pointerId) {
+      movePointerIdRef.current = null;
+      setJoyKnob({ dx: 0, dy: 0 });
+      onMoveVector(0, 0);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-15 pointer-events-auto"
+      onPointerDown={handleTouchAreaDown}
+      onPointerMove={handleTouchAreaMove}
+      onPointerUp={handleTouchAreaUp}
+      onPointerCancel={handleTouchAreaUp}
+      style={{ pointerEvents: mode === 'touch_to_move' ? 'auto' : 'none' }}
+    >
+      {/* Mode C: Subtle transient origin feedback ONLY while dragging */}
+      {mode === 'touch_to_move' && touchMoveOrigin && (
+        <div
+          className="pointer-events-none fixed w-20 h-20 -ml-10 -mt-10 rounded-full border border-stone-300/35 flex items-center justify-center"
+          style={{ left: touchMoveOrigin.x, top: touchMoveOrigin.y }}
+        >
+          <div
+            className="w-8 h-8 rounded-full bg-amber-500/45 border border-amber-400/70"
+            style={{ transform: `translate(${touchMoveKnob.dx}px, ${touchMoveKnob.dy}px)` }}
+          />
+        </div>
+      )}
+
+      {/* Mode A & B: Virtual Joystick */}
+      {mode !== 'touch_to_move' && (
+        <div
+          onPointerDown={handleJoystickDown}
+          onPointerMove={handleJoystickMove}
+          onPointerUp={handleJoystickUp}
+          onPointerCancel={handleJoystickUp}
+          style={{
+            left: joyPos.left,
+            top: joyPos.top,
+            opacity: layout.opacity,
+            transform: `translate(-50%, -50%) scale(${layout.scale})`,
+          }}
+          className="pointer-events-auto fixed w-28 h-28 rounded-full border-2 border-stone-500/60 bg-stone-950/55 flex items-center justify-center touch-none"
+        >
+          <div
+            className="w-12 h-12 rounded-full bg-stone-300/80 border border-stone-100 shadow"
+            style={{ transform: `translate(${joyKnob.dx}px, ${joyKnob.dy}px)` }}
+          />
+        </div>
+      )}
+
+      {/* Fire Button (Always present across all 3 mobile modes for simultaneous multi-touch) */}
+      <button
+        type="button"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          firePointerIdRef.current = e.pointerId;
+          onFireHeld(true);
+        }}
+        onPointerUp={(e) => {
+          if (firePointerIdRef.current === e.pointerId) {
+            firePointerIdRef.current = null;
+            onFireHeld(false);
+          }
+        }}
+        onPointerCancel={() => {
+          firePointerIdRef.current = null;
+          onFireHeld(false);
+        }}
+        style={{
+          left: firePos.left,
+          top: firePos.top,
+          opacity: layout.opacity,
+          transform: `translate(-50%, -50%) scale(${layout.scale})`,
+        }}
+        className="pointer-events-auto fixed w-20 h-20 rounded-full border-2 border-amber-500 bg-amber-600/80 active:bg-red-600/90 text-stone-950 flex flex-col items-center justify-center shadow-lg touch-none cursor-pointer"
+        aria-label="Fire Weapon"
+      >
+        <Crosshair className="w-7 h-7" />
+        <span className="text-[10px] font-bold tracking-wider">FIRE</span>
+      </button>
+    </div>
+  );
+}

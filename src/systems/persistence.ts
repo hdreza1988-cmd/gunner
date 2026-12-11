@@ -1,0 +1,235 @@
+import { instantiateEquipment } from '../data/equipment';
+import { generateMissionsForPeriod, getMissionCycleKey } from '../data/missions';
+import { createInitialOwnedWeapon } from '../data/weapons';
+import { GameSettings, MissionPeriod, SaveData } from '../types/game';
+
+const DB_NAME = 'MilitarySurvivalDB';
+const DB_VERSION = 1;
+const STORE_NAME = 'player_save';
+const SAVE_KEY = 'primary_profile';
+const PREF_LS_KEY = 'military_survival_prefs_v1';
+
+export function getDefaultSettings(): GameSettings {
+  const isTouchLikely = typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+  return {
+    targetPriority: 'nearest',
+    mobileMode: isTouchLikely ? 'joystick' : 'joystick',
+    mobileLayout: {
+      joystickX: 14,
+      joystickY: 75,
+      fireX: 86,
+      fireY: 74,
+      scale: 1.0,
+      opacity: 0.78,
+      sensitivity: 1.0,
+      swapped: false,
+    },
+    graphicsQuality: 'high',
+    shadowsEnabled: true,
+    weatherEffectsEnabled: true,
+    musicVolume: 0.35,
+    weaponVolume: 0.65,
+    environmentVolume: 0.55,
+    uiVolume: 0.5,
+    muted: false,
+    cameraZoom: 1.0,
+  };
+}
+
+export function createInitialSaveData(): SaveData {
+  const starterHelmet = instantiateEquipment('std_helmet', 'Common', 1);
+  const starterVest = instantiateEquipment('std_vest', 'Common', 1);
+  const starterBoots = instantiateEquipment('std_boots', 'Common', 1);
+
+  const dailyKey = getMissionCycleKey('daily');
+  const weeklyKey = getMissionCycleKey('weekly');
+  const monthlyKey = getMissionCycleKey('monthly');
+
+  return {
+    playerId: `OP-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+    callsign: 'Vanguard-01',
+    worldSeed: 847291,
+    currentStage: 1,
+    highestCompletedStage: 0,
+    coins: 250,
+    gems: 25,
+    competitiveScore: 0,
+    craftingMaterials: 10,
+    keys: {
+      shelter: 1,
+      weapon_storage: 0,
+      vault: 0,
+      classified: 0,
+    },
+    keyPityCounter: 0,
+    equippedWeaponId: 'm9_service',
+    ownedWeapons: {
+      m9_service: createInitialOwnedWeapon('m9_service'),
+    },
+    equippedSlots: {
+      helmet: starterHelmet.instanceId,
+      vest: starterVest.instanceId,
+      pants: null,
+      gloves: null,
+      boots: starterBoots.instanceId,
+    },
+    inventory: [starterHelmet, starterVest, starterBoots],
+    characterUpgrades: {
+      maxHealth: 0,
+      attackDamage: 0,
+      movementSpeed: 0,
+      fireRate: 0,
+      reloadSpeed: 0,
+      magazineCapacity: 0,
+      armor: 0,
+      critChance: 0,
+    },
+    abilities: {
+      grenade: { id: 'grenade', unlocked: true, level: 1 },
+      medkit: { id: 'medkit', unlocked: true, level: 1 },
+      drone: { id: 'drone', unlocked: false, level: 1 },
+      airstrike: { id: 'airstrike', unlocked: false, level: 1 },
+      adrenaline: { id: 'adrenaline', unlocked: false, level: 1 },
+    },
+    equippedAbilities: ['grenade', 'medkit'],
+    openedRuins: [],
+    discoveredRuins: [],
+    missionsCycleKeys: {
+      daily: dailyKey,
+      weekly: weeklyKey,
+      monthly: monthlyKey,
+    },
+    missions: [
+      ...generateMissionsForPeriod('daily', 1),
+      ...generateMissionsForPeriod('weekly', 1),
+      ...generateMissionsForPeriod('monthly', 1),
+    ],
+    records: {
+      totalKills: 0,
+      totalElitesKilled: 0,
+      totalBossesDefeated: 0,
+      totalDamageDealt: 0,
+      totalStagesCompleted: 0,
+      fastestStageClearSec: {},
+      bestStageScore: {},
+    },
+    settings: getDefaultSettings(),
+    updatedAt: Date.now(),
+  };
+}
+
+export function refreshMissionCycles(save: SaveData): SaveData {
+  const periods: MissionPeriod[] = ['daily', 'weekly', 'monthly'];
+  let changed = false;
+  let nextMissions = [...save.missions];
+  const nextKeys = { ...save.missionsCycleKeys };
+
+  for (const period of periods) {
+    const currentKey = getMissionCycleKey(period);
+    if (nextKeys[period] !== currentKey) {
+      changed = true;
+      nextKeys[period] = currentKey;
+      nextMissions = nextMissions.filter((m) => m.period !== period).concat(generateMissionsForPeriod(period, Math.max(1, save.highestCompletedStage)));
+    }
+  }
+
+  if (!changed) return save;
+  return {
+    ...save,
+    missionsCycleKeys: nextKeys,
+    missions: nextMissions,
+  };
+}
+
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function loadSaveData(): Promise<SaveData> {
+  try {
+    const db = await openDatabase();
+    const raw = await new Promise<SaveData | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get(SAVE_KEY);
+      req.onsuccess = () => resolve(req.result as SaveData | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (raw && raw.playerId) {
+      // Merge default settings keys in case new fields exist
+      const merged: SaveData = {
+        ...createInitialSaveData(),
+        ...raw,
+        settings: {
+          ...getDefaultSettings(),
+          ...(raw.settings ?? {}),
+          mobileLayout: {
+            ...getDefaultSettings().mobileLayout,
+            ...(raw.settings?.mobileLayout ?? {}),
+          },
+        },
+      };
+      return refreshMissionCycles(merged);
+    }
+  } catch {
+    // Fallback to localStorage backup if IndexedDB blocked
+    try {
+      const ls = localStorage.getItem(PREF_LS_KEY);
+      if (ls) {
+        return refreshMissionCycles(JSON.parse(ls) as SaveData);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const fresh = createInitialSaveData();
+  await persistSaveData(fresh);
+  return fresh;
+}
+
+export async function persistSaveData(save: SaveData): Promise<void> {
+  const stamped: SaveData = { ...save, updatedAt: Date.now() };
+  try {
+    localStorage.setItem(PREF_LS_KEY, JSON.stringify({ settings: stamped.settings, updatedAt: stamped.updatedAt }));
+  } catch {
+    // ignore quota
+  }
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.put(stamped, SAVE_KEY);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+  } catch {
+    try {
+      localStorage.setItem(PREF_LS_KEY, JSON.stringify(stamped));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function resetSaveData(): Promise<SaveData> {
+  const fresh = createInitialSaveData();
+  await persistSaveData(fresh);
+  return fresh;
+}

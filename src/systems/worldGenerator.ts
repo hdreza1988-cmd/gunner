@@ -1,0 +1,243 @@
+import { BiomeType, KeyType, RuinData, WorldEventData } from '../types/game';
+
+export const CHUNK_SIZE = 768;
+
+export interface ObstacleRect {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  kind: 'tree' | 'ruin_wall' | 'barrier' | 'warehouse' | 'tank' | 'rock' | 'crate';
+  blocksBullets: boolean;
+  tint: number;
+}
+
+export interface GeneratedChunk {
+  key: string;
+  cx: number;
+  cy: number;
+  biome: BiomeType;
+  obstacles: ObstacleRect[];
+  ruin: RuinData | null;
+  event: WorldEventData | null;
+  ambientProps: Array<{ x: number; y: number; kind: 'patch' | 'crater' | 'track'; angle: number; scale: number }>;
+}
+
+function hashCoords(seed: number, cx: number, cy: number, salt = 0): number {
+  let h = seed ^ (cx * 374761393) ^ (cy * 668265263) ^ (salt * 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+export function createRng(seed: number) {
+  let a = seed >>> 0;
+  return function next(): number {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function determineChunkBiome(seed: number, cx: number, cy: number, primaryStageBiome: BiomeType): BiomeType {
+  // Keep spawn region (within 1 chunk of origin) aligned with stage's primary biome
+  if (Math.abs(cx) <= 1 && Math.abs(cy) <= 1) return primaryStageBiome;
+
+  // Deterministic macro-biome regions via coarse grid noise
+  const rx = Math.floor(cx / 3);
+  const ry = Math.floor(cy / 3);
+  const roll = (hashCoords(seed, rx, ry, 99) % 100) / 100;
+
+  if (roll < 0.22) return 'forest';
+  if (roll < 0.40) return 'city';
+  if (roll < 0.56) return 'base';
+  if (roll < 0.72) return 'industrial';
+  if (roll < 0.88) return 'desert';
+  return 'restricted';
+}
+
+const RUIN_NAMES: Record<KeyType, string[]> = {
+  shelter: ['Sub-Level Shelter B-4', 'Abandoned Command Bunker', 'Forest Watch Shelter'],
+  weapon_storage: ['Classified Ordnance Locker', 'Armory Annex Vault', 'Field Munitions Depot'],
+  vault: ['Underground Steel Vault 09', 'Reinforced Tactical Vault', 'Deep Reserve Bunker'],
+  classified: ['Black-Site Research Vault', 'Restricted Sector Command', 'Omega Prototype Vault'],
+};
+
+const EVENT_TITLES: Record<WorldEventData['type'], string> = {
+  supply_drop: 'Military Supply Drop',
+  ambush: 'Hostile Ambush Zone',
+  survivor_rescue: 'Stranded Recon Signal',
+  equipment_warehouse: 'Unsecured Field Cache',
+};
+
+export function generateChunk(
+  seed: number,
+  cx: number,
+  cy: number,
+  primaryStageBiome: BiomeType,
+  openedRuinsSet: Set<string>,
+  discoveredRuinsSet: Set<string>
+): GeneratedChunk {
+  const key = `${cx},${cy}`;
+  const rng = createRng(hashCoords(seed, cx, cy, 1));
+  const biome = determineChunkBiome(seed, cx, cy, primaryStageBiome);
+
+  const worldX = cx * CHUNK_SIZE;
+  const worldY = cy * CHUNK_SIZE;
+
+  // Safe spawn clearing around (0,0)
+  const isOriginChunk = cx === 0 && cy === 0;
+
+  // Generate 5-9 well-spaced obstacles using a 3x3 subgrid so paths never choke or overlap
+  const obstacles: ObstacleRect[] = [];
+  const cellSize = CHUNK_SIZE / 3; // 256px cells
+
+  for (let gx = 0; gx < 3; gx++) {
+    for (let gy = 0; gy < 3; gy++) {
+      // Leave center cell of origin chunk clear for player spawn
+      if (isOriginChunk && gx === 1 && gy === 1) continue;
+
+      const spawnChance = biome === 'desert' ? 0.42 : biome === 'forest' ? 0.68 : 0.62;
+      if (rng() > spawnChance) continue;
+
+      const centerX = worldX + gx * cellSize + cellSize * (0.28 + rng() * 0.44);
+      const centerY = worldY + gy * cellSize + cellSize * (0.28 + rng() * 0.44);
+
+      let kind: ObstacleRect['kind'] = 'crate';
+      let w = 64;
+      let h = 64;
+      let blocksBullets = true;
+      let tint = 0x4b5563;
+
+      if (biome === 'forest') {
+        kind = rng() < 0.72 ? 'tree' : 'rock';
+        w = kind === 'tree' ? 62 : 56;
+        h = kind === 'tree' ? 62 : 48;
+        tint = kind === 'tree' ? 0x2d4a2b : 0x57534e;
+      } else if (biome === 'city') {
+        kind = rng() < 0.58 ? 'ruin_wall' : 'barrier';
+        w = kind === 'ruin_wall' ? 96 : 74;
+        h = kind === 'ruin_wall' ? 42 : 34;
+        tint = 0x52525b;
+      } else if (biome === 'base') {
+        kind = rng() < 0.5 ? 'warehouse' : 'barrier';
+        w = kind === 'warehouse' ? 102 : 70;
+        h = kind === 'warehouse' ? 68 : 32;
+        tint = 0x4b5542;
+      } else if (biome === 'industrial') {
+        kind = rng() < 0.55 ? 'tank' : 'crate';
+        w = kind === 'tank' ? 84 : 58;
+        h = kind === 'tank' ? 84 : 58;
+        tint = 0x78716c;
+      } else if (biome === 'desert') {
+        kind = rng() < 0.65 ? 'rock' : 'barrier';
+        w = 68;
+        h = 52;
+        tint = 0xa16207;
+      } else {
+        // restricted
+        kind = rng() < 0.5 ? 'barrier' : 'tank';
+        w = 80;
+        h = 52;
+        tint = 0x3f3f46;
+      }
+
+      obstacles.push({
+        id: `obs_${key}_${gx}_${gy}`,
+        x: Math.round(centerX),
+        y: Math.round(centerY),
+        w,
+        h,
+        kind,
+        blocksBullets,
+        tint,
+      });
+    }
+  }
+
+  // Deterministic Hidden Ruin (~14% of non-origin chunks, or guaranteed in chunk (1,0) / (-1,1) for nearby exploration)
+  let ruin: RuinData | null = null;
+  const guaranteedEarlyRuin = (cx === 1 && cy === 0) || (cx === -1 && cy === 1);
+  if (!isOriginChunk && (guaranteedEarlyRuin || rng() < 0.16)) {
+    const ruinTypes: KeyType[] =
+      biome === 'restricted'
+        ? ['classified', 'vault']
+        : biome === 'base' || biome === 'industrial'
+          ? ['weapon_storage', 'vault']
+          : ['shelter', 'weapon_storage'];
+    const ruinType = cx === 1 && cy === 0 ? 'shelter' : ruinTypes[Math.floor(rng() * ruinTypes.length)];
+    const names = RUIN_NAMES[ruinType];
+    const ruinId = `ruin_${seed}_${cx}_${cy}`;
+    const rx = worldX + CHUNK_SIZE * 0.5;
+    const ry = worldY + CHUNK_SIZE * 0.5;
+
+    // Clear nearby obstacles so ruin entrance is never blocked
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      if (Math.hypot(obstacles[i].x - rx, obstacles[i].y - ry) < 130) {
+        obstacles.splice(i, 1);
+      }
+    }
+
+    ruin = {
+      id: ruinId,
+      chunkKey: key,
+      x: rx,
+      y: ry,
+      ruinType,
+      name: names[Math.floor(rng() * names.length)],
+      opened: openedRuinsSet.has(ruinId),
+      discovered: discoveredRuinsSet.has(ruinId) || openedRuinsSet.has(ruinId),
+    };
+  }
+
+  // Optional Dynamic World Event (~18% of non-origin chunks without a ruin)
+  let event: WorldEventData | null = null;
+  if (!isOriginChunk && !ruin && rng() < 0.22) {
+    const types: WorldEventData['type'][] = ['supply_drop', 'ambush', 'survivor_rescue', 'equipment_warehouse'];
+    const type = types[Math.floor(rng() * types.length)];
+    const ex = worldX + CHUNK_SIZE * (0.3 + rng() * 0.4);
+    const ey = worldY + CHUNK_SIZE * (0.3 + rng() * 0.4);
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      if (Math.hypot(obstacles[i].x - ex, obstacles[i].y - ey) < 95) {
+        obstacles.splice(i, 1);
+      }
+    }
+    event = {
+      id: `evt_${seed}_${cx}_${cy}`,
+      type,
+      title: EVENT_TITLES[type],
+      x: Math.round(ex),
+      y: Math.round(ey),
+      expiresAt: Date.now() + 240_000,
+      completed: false,
+      rewardCoins: 65 + Math.floor(rng() * 60),
+      rewardScore: 140 + Math.floor(rng() * 100),
+    };
+  }
+
+  // Ambient ground details
+  const ambientProps: GeneratedChunk['ambientProps'] = [];
+  for (let i = 0; i < 6; i++) {
+    const kinds: Array<'patch' | 'crater' | 'track'> = ['patch', 'crater', 'track'];
+    ambientProps.push({
+      x: worldX + rng() * CHUNK_SIZE,
+      y: worldY + rng() * CHUNK_SIZE,
+      kind: kinds[Math.floor(rng() * kinds.length)],
+      angle: rng() * Math.PI * 2,
+      scale: 0.7 + rng() * 0.8,
+    });
+  }
+
+  return {
+    key,
+    cx,
+    cy,
+    biome,
+    obstacles,
+    ruin,
+    event,
+    ambientProps,
+  };
+}
