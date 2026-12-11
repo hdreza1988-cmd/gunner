@@ -80,6 +80,14 @@ export interface TranslationBundle {
     lockedPrompt: string;
     securePrompt: string;
     openedRuinLabel: string;
+    interactSupplyDrop: string;
+    interactAmbush: string;
+    interactRescue: string;
+    interactWarehouse: string;
+    activeEventSupply: string;
+    activeEventAmbush: string;
+    activeEventRescue: string;
+    activeEventWarehouse: string;
   };
   pause: {
     title: string;
@@ -261,6 +269,11 @@ export interface TranslationBundle {
     droneDeployed: string; // "MQ-4 Combat Drone Deployed"
     airstrikeInbound: string; // "Precision Air Strike Inbound"
     adrenalineActive: string; // "Combat Adrenaline Active"
+    supplySecuring: string;
+    ambushTriggered: string;
+    rescueStarted: string;
+    warehouseCacheOpened: string;
+    eventHoldZone: string;
   };
   enums: {
     rarities: Record<Rarity, string>;

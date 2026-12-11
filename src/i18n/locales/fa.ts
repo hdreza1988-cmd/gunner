@@ -62,6 +62,14 @@ export const FA_BUNDLE: TranslationBundle = {
     lockedPrompt: 'قفل: نیازمند {key}',
     securePrompt: 'ایمن‌سازی {title}',
     openedRuinLabel: 'خرابه باز شده',
+    interactSupplyDrop: 'گشودن محموله تدارکاتی ({sec} ثانیه)',
+    interactAmbush: 'بررسی سیگنال مشکوک',
+    interactRescue: 'فعال‌سازی فرستنده نجات',
+    interactWarehouse: 'باز کردن جعبه مهمات ({opened}/{total})',
+    activeEventSupply: 'در حال ایمن‌سازی تدارکات: {pct}٪',
+    activeEventAmbush: 'کمین فعال · {n} دشمن باقیمانده',
+    activeEventRescue: 'دفاع از منطقه نجات · {sec} ثانیه',
+    activeEventWarehouse: 'صندوق‌های انبار: {opened}/{total}',
   },
   pause: {
     title: 'توقف عملیات',
@@ -243,6 +251,11 @@ export const FA_BUNDLE: TranslationBundle = {
     droneDeployed: 'پهپاد رزمی MQ-4 فعال شد',
     airstrikeInbound: 'حمله هوایی دقیق در راه است',
     adrenalineActive: 'آدرنالین رزمی فعال شد',
+    supplySecuring: 'در حال ایمن‌سازی محموله — داخل محدوده بمانید!',
+    ambushTriggered: 'کمین! جوخه دشمن در حال محاصره است!',
+    rescueStarted: 'فرستنده نجات فعال شد — {sec} ثانیه از منطقه دفاع کنید!',
+    warehouseCacheOpened: 'صندوق غارت شد ({opened}/{total}) +{materials} مصالح',
+    eventHoldZone: 'برای ادامه عملیات داخل دایره مشخص‌شده بمانید',
   },
   enums: {
     rarities: {

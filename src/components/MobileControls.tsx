@@ -19,6 +19,11 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
   const joyOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const firePointerIdRef = useRef<number | null>(null);
 
+  const onMoveVectorRef = useRef(onMoveVector);
+  onMoveVectorRef.current = onMoveVector;
+  const onFireHeldRef = useRef(onFireHeld);
+  onFireHeldRef.current = onFireHeld;
+
   const t = getTranslations(settings.language);
   const layout = settings.mobileLayout;
   const mode = settings.mobileMode;
@@ -28,7 +33,7 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
     setIsTouchDevice(hasTouch);
   }, []);
 
-  // Reset active pointers cleanly when mode changes, window blurs, or component unmounts
+  // Reset active pointers cleanly ONLY when mode changes, window blurs, tab hides, or component unmounts
   useEffect(() => {
     const clearInputs = () => {
       movePointerIdRef.current = null;
@@ -36,18 +41,24 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
       setJoyKnob({ dx: 0, dy: 0 });
       setTouchMoveOrigin(null);
       setTouchMoveKnob({ dx: 0, dy: 0 });
-      onMoveVector(0, 0);
-      onFireHeld(false);
+      onMoveVectorRef.current(0, 0);
+      onFireHeldRef.current(false);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') {
+        clearInputs();
+      }
     };
 
     window.addEventListener('blur', clearInputs);
-    document.addEventListener('visibilitychange', clearInputs);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('blur', clearInputs);
-      document.removeEventListener('visibilitychange', clearInputs);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       clearInputs();
     };
-  }, [mode, onMoveVector, onFireHeld]);
+  }, [mode]);
 
   // Show controls on touch devices, or whenever Custom / Touch-to-Move mode is selected
   const showControls = isTouchDevice || mode === 'touch_to_move' || mode === 'custom';
@@ -89,7 +100,7 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
     joyOriginRef.current = { x: e.clientX, y: e.clientY };
     setTouchMoveOrigin({ x: e.clientX, y: e.clientY });
     setTouchMoveKnob({ dx: 0, dy: 0 });
-    onMoveVector(0, 0);
+    onMoveVectorRef.current(0, 0);
   };
 
   const handleTouchAreaMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -103,15 +114,18 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
     const nx = dist > 4 ? (Math.cos(angle) * clampedDist) / maxDrag : 0;
     const ny = dist > 4 ? (Math.sin(angle) * clampedDist) / maxDrag : 0;
     setTouchMoveKnob({ dx: Math.cos(angle) * Math.min(dist, 36), dy: Math.sin(angle) * Math.min(dist, 36) });
-    onMoveVector(nx, ny);
+    onMoveVectorRef.current(nx, ny);
   };
 
   const handleTouchAreaUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (movePointerIdRef.current === e.pointerId) {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
       movePointerIdRef.current = null;
       setTouchMoveOrigin(null);
       setTouchMoveKnob({ dx: 0, dy: 0 });
-      onMoveVector(0, 0);
+      onMoveVectorRef.current(0, 0);
     }
   };
 
@@ -136,14 +150,17 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
     const sens = layout.sensitivity;
     const vx = dist > 4 ? Math.max(-1, Math.min(1, (kx / maxRadius) * sens)) : 0;
     const vy = dist > 4 ? Math.max(-1, Math.min(1, (ky / maxRadius) * sens)) : 0;
-    onMoveVector(vx, vy);
+    onMoveVectorRef.current(vx, vy);
   };
 
   const handleJoystickUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (movePointerIdRef.current === e.pointerId) {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
       movePointerIdRef.current = null;
       setJoyKnob({ dx: 0, dy: 0 });
-      onMoveVector(0, 0);
+      onMoveVectorRef.current(0, 0);
     }
   };
 
@@ -199,17 +216,25 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
           e.stopPropagation();
           e.currentTarget.setPointerCapture(e.pointerId);
           firePointerIdRef.current = e.pointerId;
-          onFireHeld(true);
+          onFireHeldRef.current(true);
         }}
         onPointerUp={(e) => {
           if (firePointerIdRef.current === e.pointerId) {
+            if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
             firePointerIdRef.current = null;
-            onFireHeld(false);
+            onFireHeldRef.current(false);
           }
         }}
-        onPointerCancel={() => {
-          firePointerIdRef.current = null;
-          onFireHeld(false);
+        onPointerCancel={(e) => {
+          if (firePointerIdRef.current === e.pointerId) {
+            if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+            firePointerIdRef.current = null;
+            onFireHeldRef.current(false);
+          }
         }}
         style={{
           left: firePos.left,

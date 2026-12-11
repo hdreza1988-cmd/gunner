@@ -96,6 +96,7 @@ export function createInitialSaveData(): SaveData {
     equippedAbilities: ['grenade', 'medkit'],
     openedRuins: [],
     discoveredRuins: [],
+    completedWorldEvents: [],
     missionsCycleKeys: {
       daily: dailyKey,
       weekly: weeklyKey,
@@ -161,6 +162,35 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
+export function migrateSaveData(raw: Partial<SaveData>): SaveData {
+  const base = createInitialSaveData();
+  const defaults = getDefaultSettings();
+  const rawLang = raw.settings?.language;
+  const validLanguage = rawLang && rawLang in TRANSLATION_BUNDLES ? rawLang : defaults.language;
+
+  const merged: SaveData = {
+    ...base,
+    ...raw,
+    openedRuins: Array.isArray(raw.openedRuins) ? raw.openedRuins : base.openedRuins,
+    discoveredRuins: Array.isArray(raw.discoveredRuins) ? raw.discoveredRuins : base.discoveredRuins,
+    completedWorldEvents: Array.isArray(raw.completedWorldEvents) ? raw.completedWorldEvents : base.completedWorldEvents,
+    records: {
+      ...base.records,
+      ...(raw.records ?? {}),
+    },
+    settings: {
+      ...defaults,
+      ...(raw.settings ?? {}),
+      language: validLanguage,
+      mobileLayout: {
+        ...defaults.mobileLayout,
+        ...(raw.settings?.mobileLayout ?? {}),
+      },
+    },
+  };
+  return refreshMissionCycles(merged);
+}
+
 export async function loadSaveData(): Promise<SaveData> {
   try {
     const db = await openDatabase();
@@ -173,23 +203,7 @@ export async function loadSaveData(): Promise<SaveData> {
     });
     db.close();
     if (raw && raw.playerId) {
-      const defaults = getDefaultSettings();
-      const rawLang = raw.settings?.language;
-      const validLanguage = rawLang && rawLang in TRANSLATION_BUNDLES ? rawLang : defaults.language;
-      const merged: SaveData = {
-        ...createInitialSaveData(),
-        ...raw,
-        settings: {
-          ...defaults,
-          ...(raw.settings ?? {}),
-          language: validLanguage,
-          mobileLayout: {
-            ...defaults.mobileLayout,
-            ...(raw.settings?.mobileLayout ?? {}),
-          },
-        },
-      };
-      return refreshMissionCycles(merged);
+      return migrateSaveData(raw);
     }
   } catch {
     // Fallback to localStorage backup if IndexedDB blocked
@@ -198,22 +212,7 @@ export async function loadSaveData(): Promise<SaveData> {
       if (ls) {
         const parsed = JSON.parse(ls) as Partial<SaveData>;
         if (parsed && parsed.playerId) {
-          const defaults = getDefaultSettings();
-          const rawLang = parsed.settings?.language;
-          const validLanguage = rawLang && rawLang in TRANSLATION_BUNDLES ? rawLang : defaults.language;
-          return refreshMissionCycles({
-            ...createInitialSaveData(),
-            ...parsed,
-            settings: {
-              ...defaults,
-              ...(parsed.settings ?? {}),
-              language: validLanguage,
-              mobileLayout: {
-                ...defaults.mobileLayout,
-                ...(parsed.settings?.mobileLayout ?? {}),
-              },
-            },
-          });
+          return migrateSaveData(parsed);
         }
       }
     } catch {

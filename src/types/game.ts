@@ -290,6 +290,11 @@ export interface StageResult {
   speedBonusScore: number;
   speedBonusCoins: number;
   materialsEarned: number;
+  /** Completion-only rewards NOT yet credited via onCollectLoot during active gameplay. */
+  stageBonusCoins: number;
+  stageBonusGems: number;
+  stageBonusScore: number;
+  stageBonusMaterials: number;
   lootFound: EquipmentItem[];
   newBestStage: boolean;
   newBestScore: boolean;
@@ -341,6 +346,7 @@ export interface SaveData {
   equippedAbilities: [AbilityId, AbilityId];
   openedRuins: string[];
   discoveredRuins: string[];
+  completedWorldEvents: string[];
   missionsCycleKeys: Record<MissionPeriod, string>;
   missions: MissionProgressItem[];
   records: {

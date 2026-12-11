@@ -62,6 +62,14 @@ export const EN_BUNDLE: TranslationBundle = {
     lockedPrompt: 'Locked: Requires {key}',
     securePrompt: 'Secure {title}',
     openedRuinLabel: 'OPENED RUIN',
+    interactSupplyDrop: 'Unstrap Supply Pod ({sec}s)',
+    interactAmbush: 'Investigate Signal',
+    interactRescue: 'Activate Evac Beacon',
+    interactWarehouse: 'Open Armory Cache ({opened}/{total})',
+    activeEventSupply: 'Securing Supply Drop: {pct}%',
+    activeEventAmbush: 'Ambush Active · {n} hostiles left',
+    activeEventRescue: 'Defend Rescue Zone · {sec}s',
+    activeEventWarehouse: 'Warehouse Caches: {opened}/{total}',
   },
   pause: {
     title: 'MISSION PAUSED',
@@ -243,6 +251,11 @@ export const EN_BUNDLE: TranslationBundle = {
     droneDeployed: 'MQ-4 Combat Drone Deployed',
     airstrikeInbound: 'Precision Air Strike Inbound',
     adrenalineActive: 'Combat Adrenaline Active',
+    supplySecuring: 'Securing Supply Drop — hold inside the zone!',
+    ambushTriggered: 'AMBUSH! Hostile squad closing in!',
+    rescueStarted: 'Evac Beacon lit — defend the zone for {sec}s!',
+    warehouseCacheOpened: 'Cache looted ({opened}/{total}) +{materials} Materials',
+    eventHoldZone: 'Stay inside the zone to maintain signal progress',
   },
   enums: {
     rarities: {

@@ -4,16 +4,19 @@ import { GameBridge, PhaserGameScene } from './PhaserGameScene';
 
 interface PhaserHostProps {
   bridge: GameBridge;
-  onSceneReady: (scene: PhaserGameScene) => void;
+  onSceneReady: (scene: PhaserGameScene | null) => void;
 }
 
 export function PhaserHost({ bridge, onSceneReady }: PhaserHostProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const bridgeRef = useRef(bridge);
   bridgeRef.current = bridge;
+  const onSceneReadyRef = useRef(onSceneReady);
+  onSceneReadyRef.current = onSceneReady;
 
   useEffect(() => {
     if (!containerRef.current) return;
+    let disposed = false;
 
     const playScene = new PhaserGameScene();
     playScene.configure({
@@ -43,6 +46,7 @@ export function PhaserHost({ bridge, onSceneReady }: PhaserHostProps) {
     });
 
     const syncCanvasSize = () => {
+      if (disposed || !game.canvas || !game.scale) return;
       const el = containerRef.current;
       if (!el) return;
       const w = Math.max(320, Math.round(el.clientWidth || window.visualViewport?.width || window.innerWidth));
@@ -58,19 +62,21 @@ export function PhaserHost({ bridge, onSceneReady }: PhaserHostProps) {
     window.visualViewport?.addEventListener('resize', syncCanvasSize);
 
     const readyCheck = window.setInterval(() => {
-      if (playScene.scene && playScene.sys?.isActive()) {
+      if (!disposed && playScene.isSceneActive()) {
         window.clearInterval(readyCheck);
         syncCanvasSize();
-        onSceneReady(playScene);
+        onSceneReadyRef.current(playScene);
       }
     }, 50);
 
     return () => {
+      disposed = true;
       window.clearInterval(readyCheck);
       ro?.disconnect();
       window.removeEventListener('resize', syncCanvasSize);
       window.removeEventListener('orientationchange', syncCanvasSize);
       window.visualViewport?.removeEventListener('resize', syncCanvasSize);
+      onSceneReadyRef.current(null);
       game.destroy(true);
     };
   }, []);

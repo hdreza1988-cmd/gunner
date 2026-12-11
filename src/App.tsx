@@ -19,6 +19,7 @@ import { PhaserHost } from './game/PhaserHost';
 import { applyDocumentLocale, detectDeviceLanguage, getTranslations } from './i18n';
 import { audioSystem } from './systems/audioSystem';
 import { loadSaveData, persistSaveData, resetSaveData } from './systems/persistence';
+import { applyImmediateLoot, incrementSaveMissions, settleStageCompletion } from './systems/rewardSettlement';
 import {
   AbilityId,
   CharacterUpgradeKey,
@@ -93,12 +94,15 @@ export default function App() {
   }, []);
 
   const incrementMissions = useCallback((prev: SaveData, updates: Partial<Record<MissionMetric, number>>): SaveData => {
-    const nextMissions = prev.missions.map((m) => {
-      const add = updates[m.metric];
-      if (!add) return m;
-      return { ...m, progress: Math.min(m.target, m.progress + add) };
-    });
-    return { ...prev, missions: nextMissions };
+    return incrementSaveMissions(prev, updates);
+  }, []);
+
+  const handleMobileMove = useCallback((vx: number, vy: number) => {
+    sceneRef.current?.setMobileMove(vx, vy);
+  }, []);
+
+  const handleTouchFire = useCallback((held: boolean) => {
+    sceneRef.current?.setTouchFire(held);
   }, []);
 
   const showToast = useCallback((message: string, tone: 'info' | 'loot' | 'warning' = 'info') => {
@@ -138,91 +142,10 @@ export default function App() {
     onStageFinished: (result) => {
       setStageResult(result);
       setScreen('STAGE_RESULTS');
-      commitSave((prev) => {
-        const nextStage = result.victory ? Math.max(prev.highestCompletedStage, result.stageNumber) : prev.highestCompletedStage;
-        const prevFast = prev.records.fastestStageClearSec[result.stageNumber];
-        const prevBest = prev.records.bestStageScore[result.stageNumber] ?? 0;
-
-        let next: SaveData = {
-          ...prev,
-          highestCompletedStage: nextStage,
-          currentStage: result.victory ? result.stageNumber + 1 : prev.currentStage,
-          coins: prev.coins + (result.victory ? result.coinsEarned : Math.round(result.coinsEarned * 0.35)),
-          gems: prev.gems + result.gemsEarned,
-          competitiveScore: prev.competitiveScore + (result.victory ? result.scoreEarned : 0),
-          craftingMaterials: prev.craftingMaterials + result.materialsEarned,
-          records: {
-            ...prev.records,
-            totalDamageDealt: prev.records.totalDamageDealt + result.damageDealt,
-            totalStagesCompleted: prev.records.totalStagesCompleted + (result.victory ? 1 : 0),
-            fastestStageClearSec: result.victory
-              ? {
-                  ...prev.records.fastestStageClearSec,
-                  [result.stageNumber]: prevFast ? Math.min(prevFast, result.completionTimeSec) : result.completionTimeSec,
-                }
-              : prev.records.fastestStageClearSec,
-            bestStageScore: result.victory
-              ? {
-                  ...prev.records.bestStageScore,
-                  [result.stageNumber]: Math.max(prevBest, result.scoreEarned),
-                }
-              : prev.records.bestStageScore,
-          },
-        };
-        if (result.victory) {
-          next = incrementMissions(next, { stages_completed: 1 });
-        }
-        return next;
-      });
+      commitSave((prev) => settleStageCompletion(prev, result));
     },
     onCollectLoot: (payload) => {
-      commitSave((prev) => {
-        const nextKeys = { ...prev.keys };
-        let nextPity = prev.keyPityCounter;
-        if (payload.key) {
-          nextKeys[payload.key] = (nextKeys[payload.key] ?? 0) + 1;
-          nextPity = 0;
-        } else if (payload.elites || payload.bosses) {
-          nextPity += 1;
-        }
-        if (payload.ruinKeyUsed) {
-          nextKeys[payload.ruinKeyUsed] = Math.max(0, (nextKeys[payload.ruinKeyUsed] ?? 0) - 1);
-        }
-
-        let next: SaveData = {
-          ...prev,
-          coins: prev.coins + (payload.coins ?? 0),
-          gems: prev.gems + (payload.gems ?? 0),
-          competitiveScore: prev.competitiveScore + (payload.score ?? 0),
-          craftingMaterials: prev.craftingMaterials + (payload.materials ?? 0),
-          keys: nextKeys,
-          keyPityCounter: nextPity,
-          inventory: payload.item ? [payload.item, ...prev.inventory] : prev.inventory,
-          openedRuins: payload.ruinOpenedId && !prev.openedRuins.includes(payload.ruinOpenedId)
-            ? [...prev.openedRuins, payload.ruinOpenedId]
-            : prev.openedRuins,
-          discoveredRuins: payload.ruinDiscoveredId && !prev.discoveredRuins.includes(payload.ruinDiscoveredId)
-            ? [...prev.discoveredRuins, payload.ruinDiscoveredId]
-            : prev.discoveredRuins,
-          records: {
-            ...prev.records,
-            totalKills: prev.records.totalKills + (payload.kills ?? 0),
-            totalElitesKilled: prev.records.totalElitesKilled + (payload.elites ?? 0),
-            totalBossesDefeated: prev.records.totalBossesDefeated + (payload.bosses ?? 0),
-            totalDamageDealt: prev.records.totalDamageDealt + (payload.damageDealt ?? 0),
-          },
-        };
-
-        next = incrementMissions(next, {
-          kills: payload.kills,
-          elites_killed: payload.elites,
-          bosses_killed: payload.bosses,
-          coins_earned: payload.coins,
-          ruins_opened: payload.ruinOpenedId ? 1 : undefined,
-          equipment_collected: payload.item ? 1 : undefined,
-        });
-        return next;
-      });
+      commitSave((prev) => applyImmediateLoot(prev, payload));
     },
     onToast: showToast,
   };
@@ -231,15 +154,17 @@ export default function App() {
     (stageNum = selectedStage) => {
       if (!saveRef.current) return;
       audioSystem.playUiClick(680);
+      saveRef.current = { ...saveRef.current, currentStage: stageNum };
       commitSave((prev) => ({ ...prev, currentStage: stageNum }));
       setStageResult(null);
       setCheckpointOptions(null);
       setActivePanel(null);
       setScreen('PLAYING');
-      // If Phaser is already mounted, restart stage on next frame
-      window.setTimeout(() => {
-        sceneRef.current?.startNewStage(stageNum);
-      }, 40);
+      // Only restart directly if Phaser is already mounted and active (e.g. from Stage Results).
+      // When transitioning from TITLE_MENU, PhaserHost mounts fresh and create() starts currentStage.
+      if (sceneRef.current?.isSceneActive()) {
+        sceneRef.current.startNewStage(stageNum);
+      }
     },
     [selectedStage, commitSave]
   );
@@ -294,8 +219,8 @@ export default function App() {
             <>
               <MobileControls
                 settings={save.settings}
-                onMoveVector={(vx, vy) => sceneRef.current?.setMobileMove(vx, vy)}
-                onFireHeld={(held) => sceneRef.current?.setTouchFire(held)}
+                onMoveVector={handleMobileMove}
+                onFireHeld={handleTouchFire}
               />
               <CombatHUD
                 hud={hud}
@@ -369,6 +294,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
+                      sceneRef.current = null;
                       setScreen('TITLE_MENU');
                       setHud(null);
                     }}
@@ -393,6 +319,7 @@ export default function App() {
               }}
               onRetryStage={() => handleStartMission(stageResult.stageNumber)}
               onReturnBase={() => {
+                sceneRef.current = null;
                 setStageResult(null);
                 setSelectedStage(stageResult.victory ? stageResult.stageNumber + 1 : stageResult.stageNumber);
                 setScreen('TITLE_MENU');
@@ -677,8 +604,13 @@ export default function App() {
           save={save}
           onClose={() => setActivePanel(null)}
           onUpdateSettings={(nextSettings: GameSettings) => {
+            if (saveRef.current) {
+              saveRef.current = { ...saveRef.current, settings: nextSettings };
+            }
             commitSave((prev) => ({ ...prev, settings: nextSettings }));
-            window.setTimeout(() => sceneRef.current?.refreshPlayerAppearanceAndStats(), 0);
+            if (sceneRef.current?.isSceneActive()) {
+              sceneRef.current.refreshPlayerAppearanceAndStats();
+            }
           }}
           onUpdateCallsign={(callsign) => {
             audioSystem.playUiClick();
@@ -686,6 +618,7 @@ export default function App() {
           }}
           onResetSave={() => {
             resetSaveData().then((fresh) => {
+              sceneRef.current = null;
               saveRef.current = fresh;
               setSave(fresh);
               setSelectedStage(1);

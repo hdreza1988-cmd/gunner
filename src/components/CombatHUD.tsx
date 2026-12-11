@@ -167,6 +167,13 @@ export function CombatHUD({
             </div>
           )}
 
+          {/* Active World Event Banner */}
+          {hud.activeEventText && (
+            <div className="px-3 py-1 rounded bg-sky-950/92 border border-sky-500/70 text-sky-100 text-[11px] sm:text-xs font-semibold text-center max-w-full truncate">
+              {hud.activeEventText}
+            </div>
+          )}
+
           {/* Field Toast Notification */}
           {toast && (
             <div

@@ -78,7 +78,8 @@ export function generateChunk(
   cy: number,
   primaryStageBiome: BiomeType,
   openedRuinsSet: Set<string>,
-  discoveredRuinsSet: Set<string>
+  discoveredRuinsSet: Set<string>,
+  completedEventsSet: Set<string> = new Set()
 ): GeneratedChunk {
   const key = `${cx},${cy}`;
   const rng = createRng(hashCoords(seed, cx, cy, 1));
@@ -206,17 +207,21 @@ export function generateChunk(
         obstacles.splice(i, 1);
       }
     }
-    event = {
-      id: `evt_${seed}_${cx}_${cy}`,
-      type,
-      title: EVENT_TITLES[type],
-      x: Math.round(ex),
-      y: Math.round(ey),
-      expiresAt: Date.now() + 240_000,
-      completed: false,
-      rewardCoins: 65 + Math.floor(rng() * 60),
-      rewardScore: 140 + Math.floor(rng() * 100),
-    };
+    const evtId = `evt_${seed}_${cx}_${cy}`;
+    const alreadyDone = completedEventsSet.has(evtId);
+    event = alreadyDone
+      ? null
+      : {
+          id: evtId,
+          type,
+          title: EVENT_TITLES[type],
+          x: Math.round(ex),
+          y: Math.round(ey),
+          expiresAt: 0,
+          completed: false,
+          rewardCoins: 65 + Math.floor(rng() * 60),
+          rewardScore: 140 + Math.floor(rng() * 100),
+        };
   }
 
   // Ambient ground details

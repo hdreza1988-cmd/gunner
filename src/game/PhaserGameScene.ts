@@ -12,6 +12,7 @@ import {
 } from '../i18n';
 import { audioSystem } from '../systems/audioSystem';
 import { computeAdaptiveZoom } from '../systems/cameraMath';
+import { buildStageResult } from '../systems/rewardSettlement';
 import { computePlayerStats } from '../systems/statCalculator';
 import { CHUNK_SIZE, GeneratedChunk, ObstacleRect, generateChunk } from '../systems/worldGenerator';
 import {
@@ -31,6 +32,20 @@ import {
   WorldEventData,
 } from '../types/game';
 import { bakePlayerTexture, ensureBaseTextures } from './textures/TextureFactory';
+import {
+  AMBUSH_TRIGGER_RADIUS,
+  ActiveWorldEventState,
+  RESCUE_HOLD_DURATION_SEC,
+  RESCUE_ZONE_RADIUS,
+  SUPPLY_HOLD_DURATION_SEC,
+  SUPPLY_ZONE_RADIUS,
+  advanceTimedEventState,
+  buildEventCompletionReward,
+  createActiveEventState,
+  getAmbushSpawnIds,
+  getRescueWaveIds,
+  openWarehouseCache,
+} from './worldEvents';
 
 function getRuinNameIndex(r: RuinData): number {
   if (typeof r.nameIndex === 'number') return r.nameIndex;
@@ -39,6 +54,20 @@ function getRuinNameIndex(r: RuinData): number {
     h = (h * 31 + r.id.charCodeAt(i)) | 0;
   }
   return Math.abs(h);
+}
+
+type PlayerDirectionRow = 'e' | 'se' | 's' | 'nw' | 'n';
+
+function mapAngleToDirection(angleRad: number): { dir: PlayerDirectionRow; flipX: boolean } {
+  const deg = (angleRad * 180) / Math.PI;
+  if (deg >= -22.5 && deg < 22.5) return { dir: 'e', flipX: false };
+  if (deg >= 22.5 && deg < 67.5) return { dir: 'se', flipX: false };
+  if (deg >= 67.5 && deg < 112.5) return { dir: 's', flipX: false };
+  if (deg >= 112.5 && deg < 157.5) return { dir: 'se', flipX: true };
+  if (deg >= 157.5 || deg < -157.5) return { dir: 'e', flipX: true };
+  if (deg >= -157.5 && deg < -112.5) return { dir: 'nw', flipX: false };
+  if (deg >= -112.5 && deg < -67.5) return { dir: 'n', flipX: false };
+  return { dir: 'nw', flipX: true };
 }
 
 export interface GameBridge {
@@ -56,6 +85,7 @@ export interface GameBridge {
     ruinOpenedId?: string;
     ruinKeyUsed?: KeyType;
     ruinDiscoveredId?: string;
+    eventCompletedId?: string;
     kills?: number;
     elites?: number;
     bosses?: number;
@@ -67,14 +97,17 @@ export interface GameBridge {
 interface ActiveEnemy {
   uid: number;
   cfg: EnemyConfig;
-  sprite: Phaser.GameObjects.Image;
+  sprite: Phaser.GameObjects.Sprite;
+  shadow: Phaser.GameObjects.Image;
   hpBg: Phaser.GameObjects.Rectangle;
   hpFill: Phaser.GameObjects.Rectangle;
   health: number;
   maxHealth: number;
   isMissionEnemy: boolean;
+  ambushEventId?: string;
   attackCooldown: number;
   specialCooldown: number;
+  attackAnimTimer: number;
   phase: number;
   hitFlashTimer: number;
   slowTimer: number;
@@ -99,11 +132,13 @@ interface ActiveBullet {
 interface LoadedChunkVisuals {
   data: GeneratedChunk;
   groundTile: Phaser.GameObjects.TileSprite;
+  ambientGraphics: Phaser.GameObjects.Graphics;
   obstacleSprites: Phaser.GameObjects.Image[];
   ruinSprite?: Phaser.GameObjects.Image;
   ruinLabel?: Phaser.GameObjects.Text;
   eventSprite?: Phaser.GameObjects.Image;
   eventLabel?: Phaser.GameObjects.Text;
+  warehouseCrateSprites?: Phaser.GameObjects.Image[];
 }
 
 export class PhaserGameScene extends Phaser.Scene {
@@ -111,7 +146,11 @@ export class PhaserGameScene extends Phaser.Scene {
   private stageConfig!: StageConfig;
   private stats!: ComputedPlayerStats;
 
-  private playerSprite!: Phaser.GameObjects.Image;
+  private playerShadow!: Phaser.GameObjects.Image;
+  private playerSprite!: Phaser.GameObjects.Sprite;
+  private playerAimAngle = 0;
+  private playerShootAnimTimer = 0;
+  private aimLaser!: Phaser.GameObjects.Graphics;
   private muzzleSprite!: Phaser.GameObjects.Image;
   private targetReticle!: Phaser.GameObjects.Graphics;
   private reloadBg!: Phaser.GameObjects.Rectangle;
@@ -119,6 +158,7 @@ export class PhaserGameScene extends Phaser.Scene {
   private droneSprite: Phaser.GameObjects.Image | null = null;
 
   private worldLayer!: Phaser.GameObjects.Container;
+  private eventZoneGraphics!: Phaser.GameObjects.Graphics;
   private weatherGraphics!: Phaser.GameObjects.Graphics;
   private nightOverlay!: Phaser.GameObjects.Graphics;
 
@@ -126,6 +166,8 @@ export class PhaserGameScene extends Phaser.Scene {
   private persistentRuins = new Map<string, RuinData>();
   private persistentEvents = new Map<string, WorldEventData>();
   private completedEvents = new Set<string>();
+  private activeWorldEvent: ActiveWorldEventState | null = null;
+  private warehouseStates = new Map<string, ActiveWorldEventState>();
 
   private enemies: ActiveEnemy[] = [];
   private nextEnemyUid = 1;
@@ -167,7 +209,6 @@ export class PhaserGameScene extends Phaser.Scene {
   private reloadElapsed = 0;
   private fireCooldown = 0;
   private recoilKick = 0;
-  private walkAnimTime = 0;
   private hurtFlashTimer = 0;
   private heavyRegenAccum = 0;
 
@@ -203,7 +244,6 @@ export class PhaserGameScene extends Phaser.Scene {
   private sessionLoot: EquipmentItem[] = [];
 
   private hudAccumMs = 0;
-  private worldEventSpawnTimer = 0;
   private weatherParticles: Array<{ x: number; y: number; len: number; speed: number }> = [];
 
   constructor() {
@@ -223,19 +263,201 @@ export class PhaserGameScene extends Phaser.Scene {
     this.touchFireHeld = held;
   }
 
+  public isSceneActive(): boolean {
+    const texManager = this.textures as (Phaser.Textures.TextureManager & { game?: unknown }) | undefined;
+    return Boolean(
+      this.bridge &&
+        this.sys &&
+        this.sys.isActive() &&
+        this.game &&
+        texManager?.game &&
+        this.playerSprite?.scene
+    );
+  }
+
+  private canMutateScene(): boolean {
+    const texManager = this.textures as (Phaser.Textures.TextureManager & { game?: unknown }) | undefined;
+    return Boolean(
+      this.bridge &&
+        this.sys &&
+        this.game &&
+        texManager?.game &&
+        this.playerSprite?.scene
+    );
+  }
+
+  public preload() {
+    this.load.on('loaderror', (file: { key?: string; src?: string }) => {
+      console.warn('Sprite asset failed to preload, falling back gracefully:', file?.key ?? file?.src);
+    });
+
+    this.load.spritesheet('sheet_player', '/assets/sprites/player_sheet.png', {
+      frameWidth: 128,
+      frameHeight: 128,
+    });
+
+    Object.values(ENEMIES_CATALOG).forEach((cfg) => {
+      const fSize = cfg.isBoss ? 192 : 128;
+      this.load.spritesheet(`sheet_enemy_${cfg.id}`, `/assets/sprites/enemies/${cfg.id}_sheet.png`, {
+        frameWidth: fSize,
+        frameHeight: fSize,
+      });
+    });
+
+    (['forest', 'city', 'base', 'industrial', 'desert', 'restricted'] as const).forEach((biome) => {
+      this.load.image(`tex_ground_${biome}`, `/assets/sprites/tiles/${biome}.png`);
+    });
+
+    (['tree', 'ruin_wall', 'barrier', 'warehouse', 'tank', 'rock', 'crate'] as const).forEach((kind) => {
+      this.load.image(`tex_obs_${kind}`, `/assets/sprites/props/${kind}.png`);
+    });
+
+    this.load.image('tex_ruin_locked', '/assets/sprites/props/ruin_locked.png');
+    this.load.image('tex_ruin_opened', '/assets/sprites/props/ruin_opened.png');
+
+    (['supply_drop', 'ambush', 'survivor_rescue', 'equipment_warehouse'] as const).forEach((evType) => {
+      this.load.image(`tex_evt_${evType}`, `/assets/sprites/props/${evType}.png`);
+    });
+  }
+
+  private registerSpriteAnimations() {
+    if (this.textures.exists('sheet_player')) {
+      const dirs: Array<{ dir: Exclude<PlayerDirectionRow, 'n'>; row: number }> = [
+        { dir: 'e', row: 0 },
+        { dir: 'se', row: 1 },
+        { dir: 's', row: 2 },
+        { dir: 'nw', row: 3 },
+      ];
+      for (const { dir, row } of dirs) {
+        const b = row * 8;
+        if (!this.anims.exists(`player_idle_${dir}`)) {
+          this.anims.create({
+            key: `player_idle_${dir}`,
+            frames: this.anims.generateFrameNumbers('sheet_player', { frames: [b, b + 1] }),
+            frameRate: 3,
+            repeat: -1,
+          });
+        }
+        if (!this.anims.exists(`player_walk_${dir}`)) {
+          this.anims.create({
+            key: `player_walk_${dir}`,
+            frames: this.anims.generateFrameNumbers('sheet_player', { frames: [b + 2, b + 3, b + 4, b + 5] }),
+            frameRate: 10,
+            repeat: -1,
+          });
+        }
+        if (!this.anims.exists(`player_shoot_${dir}`)) {
+          this.anims.create({
+            key: `player_shoot_${dir}`,
+            frames: this.anims.generateFrameNumbers('sheet_player', { frames: [b + 6, b + 2] }),
+            frameRate: 14,
+            repeat: 0,
+          });
+        }
+        if (!this.anims.exists(`player_reload_${dir}`)) {
+          this.anims.create({
+            key: `player_reload_${dir}`,
+            frames: this.anims.generateFrameNumbers('sheet_player', { frames: [b + 7, b] }),
+            frameRate: 4,
+            repeat: -1,
+          });
+        }
+      }
+
+      if (!this.anims.exists('player_idle_n')) {
+        this.anims.create({
+          key: 'player_idle_n',
+          frames: this.anims.generateFrameNumbers('sheet_player', { frames: [32] }),
+          frameRate: 2,
+          repeat: -1,
+        });
+      }
+      if (!this.anims.exists('player_walk_n')) {
+        this.anims.create({
+          key: 'player_walk_n',
+          frames: this.anims.generateFrameNumbers('sheet_player', { frames: [32, 33, 34, 35] }),
+          frameRate: 10,
+          repeat: -1,
+        });
+      }
+      if (!this.anims.exists('player_shoot_n')) {
+        this.anims.create({
+          key: 'player_shoot_n',
+          frames: this.anims.generateFrameNumbers('sheet_player', { frames: [33, 32] }),
+          frameRate: 14,
+          repeat: 0,
+        });
+      }
+      if (!this.anims.exists('player_reload_n')) {
+        this.anims.create({
+          key: 'player_reload_n',
+          frames: this.anims.generateFrameNumbers('sheet_player', { frames: [35, 32] }),
+          frameRate: 4,
+          repeat: -1,
+        });
+      }
+      if (!this.anims.exists('player_hurt')) {
+        this.anims.create({
+          key: 'player_hurt',
+          frames: this.anims.generateFrameNumbers('sheet_player', { frames: [36, 37] }),
+          frameRate: 12,
+          repeat: 0,
+        });
+      }
+      if (!this.anims.exists('player_death')) {
+        this.anims.create({
+          key: 'player_death',
+          frames: this.anims.generateFrameNumbers('sheet_player', { frames: [38, 39] }),
+          frameRate: 6,
+          repeat: 0,
+        });
+      }
+    }
+
+    Object.values(ENEMIES_CATALOG).forEach((cfg) => {
+      const sheetKey = `sheet_enemy_${cfg.id}`;
+      if (!this.textures.exists(sheetKey)) return;
+      if (!this.anims.exists(`enemy_idle_${cfg.id}`)) {
+        this.anims.create({
+          key: `enemy_idle_${cfg.id}`,
+          frames: this.anims.generateFrameNumbers(sheetKey, { frames: [0] }),
+          frameRate: 2,
+          repeat: -1,
+        });
+      }
+      if (!this.anims.exists(`enemy_walk_${cfg.id}`)) {
+        this.anims.create({
+          key: `enemy_walk_${cfg.id}`,
+          frames: this.anims.generateFrameNumbers(sheetKey, { frames: [1, 0, 2, 0] }),
+          frameRate: 7,
+          repeat: -1,
+        });
+      }
+      if (!this.anims.exists(`enemy_attack_${cfg.id}`)) {
+        this.anims.create({
+          key: `enemy_attack_${cfg.id}`,
+          frames: this.anims.generateFrameNumbers(sheetKey, { frames: [3, 0] }),
+          frameRate: 10,
+          repeat: 0,
+        });
+      }
+    });
+  }
+
   public triggerAbilitySlot(slotIndex: 0 | 1) {
-    if (this.paused || this.stageEnded) return;
+    if (!this.canMutateScene() || this.paused || this.stageEnded) return;
     const save = this.bridge.getSaveData();
     const abilityId = save.equippedAbilities[slotIndex];
     this.activateAbility(abilityId);
   }
 
   public triggerInteract() {
-    if (this.paused || this.stageEnded) return;
+    if (!this.canMutateScene() || this.paused || this.stageEnded) return;
     this.tryInteractNearby();
   }
 
   public applyTempUpgrade(option: TempUpgradeOption) {
+    if (!this.canMutateScene()) return;
     this.tempUpgrades.push(option);
     this.recomputeStats();
     if (option.healPct) {
@@ -250,6 +472,7 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   public setSimulationPaused(paused: boolean) {
+    if (!this.sys || !this.game) return;
     this.paused = paused;
     if (paused) {
       this.mouseFireHeld = false;
@@ -258,6 +481,7 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   private applyCameraZoom(save: SaveData) {
+    if (!this.cameras?.main || !this.scale) return;
     const zoom = computeAdaptiveZoom(this.scale.width, this.scale.height, save.settings.cameraZoom);
     this.cameras.main.setZoom(zoom);
   }
@@ -267,16 +491,17 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   public refreshPlayerAppearanceAndStats() {
-    if (!this.bridge || !this.playerSprite) return;
+    if (!this.canMutateScene()) return;
     const save = this.bridge.getSaveData();
     const t = getTranslations(save.settings.language);
     const fontFamily = t.meta.dir === 'rtl' ? 'Vazirmatn, sans-serif' : 'Plus Jakarta Sans, sans-serif';
-    bakePlayerTexture(this, save);
-    this.playerSprite.setTexture('tex_player_dynamic');
+    const playerKey = bakePlayerTexture(this, save);
+    if (this.playerSprite.texture.key !== playerKey) {
+      this.playerSprite.setTexture(playerKey, 0);
+    }
     this.applyCameraZoom(save);
     this.recomputeStats();
 
-    // Update existing loaded chunk labels so language switches apply immediately
     for (const vis of this.loadedChunks.values()) {
       if (vis.ruinLabel && vis.data.ruin) {
         const r = this.persistentRuins.get(vis.data.ruin.id) ?? vis.data.ruin;
@@ -294,10 +519,15 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   public startNewStage(stageNumber: number) {
-    // Clean up existing entities & chunks
+    if (!this.canMutateScene()) return;
     this.clearStageEntities();
     const save = this.bridge.getSaveData();
     this.stageConfig = getStageConfig(stageNumber);
+    this.completedEvents = new Set(save.completedWorldEvents ?? []);
+    this.activeWorldEvent = null;
+    this.warehouseStates.clear();
+    this.eventZoneGraphics?.clear();
+
     this.tempUpgrades = [];
     this.adrenalineTimer = 0;
     this.droneTimer = 0;
@@ -327,9 +557,17 @@ export class PhaserGameScene extends Phaser.Scene {
     this.sessionMaterials = 0;
     this.sessionLoot = [];
 
-    bakePlayerTexture(this, save);
-    this.playerSprite.setTexture('tex_player_dynamic');
+    const playerKey = bakePlayerTexture(this, save);
+    this.playerSprite.setTexture(playerKey, 0);
+    this.playerSprite.setDisplaySize(76, 76);
+    this.playerSprite.setRotation(0);
+    this.playerSprite.setFlipX(false);
+    this.playerSprite.clearTint();
     this.playerSprite.setPosition(0, 0);
+    this.playerShadow.setPosition(0, 20).setVisible(save.settings.shadowsEnabled);
+    this.playerAimAngle = 0;
+    this.playerShootAnimTimer = 0;
+
     this.cameras.main.centerOn(0, 0);
     this.applyCameraZoom(save);
 
@@ -340,21 +578,24 @@ export class PhaserGameScene extends Phaser.Scene {
 
   public create() {
     ensureBaseTextures(this);
+    this.registerSpriteAnimations();
     const save = this.bridge.getSaveData();
-    bakePlayerTexture(this, save);
+    const playerKey = bakePlayerTexture(this, save);
 
     this.worldLayer = this.add.container(0, 0).setDepth(1);
+    this.eventZoneGraphics = this.add.graphics().setDepth(4);
+    this.aimLaser = this.add.graphics().setDepth(9.5);
 
+    this.playerShadow = this.add.image(0, 20, 'tex_contact_shadow').setDisplaySize(44, 24).setDepth(9);
+    this.playerSprite = this.add.sprite(0, 0, playerKey, 0).setDisplaySize(76, 76).setDepth(this.yDepth(0));
     this.targetReticle = this.add.graphics().setDepth(15);
-    this.playerSprite = this.add.image(0, 0, 'tex_player_dynamic').setDepth(this.yDepth(0));
     this.muzzleSprite = this.add.image(0, 0, 'tex_muzzle').setDepth(14).setVisible(false);
-    this.reloadBg = this.add.rectangle(0, 32, 42, 6, 0x09090b, 0.85).setDepth(16).setVisible(false);
-    this.reloadFill = this.add.rectangle(0, 32, 40, 4, 0xf59e0b, 1).setDepth(17).setVisible(false);
+    this.reloadBg = this.add.rectangle(0, 34, 42, 6, 0x09090b, 0.85).setDepth(16).setVisible(false);
+    this.reloadFill = this.add.rectangle(0, 34, 40, 4, 0xf59e0b, 1).setDepth(17).setVisible(false);
 
     this.weatherGraphics = this.add.graphics().setScrollFactor(0).setDepth(30);
     this.nightOverlay = this.add.graphics().setScrollFactor(0).setDepth(28);
 
-    // Initialize weather particles pool
     for (let i = 0; i < 95; i++) {
       this.weatherParticles.push({
         x: Math.random() * 1600,
@@ -364,7 +605,6 @@ export class PhaserGameScene extends Phaser.Scene {
       });
     }
 
-    // Camera setup + responsive resize handling
     this.cameras.main.startFollow(this.playerSprite, true, 0.14, 0.14);
     this.applyCameraZoom(save);
     this.scale.on('resize', () => {
@@ -372,7 +612,6 @@ export class PhaserGameScene extends Phaser.Scene {
       this.applyCameraZoom(this.bridge.getSaveData());
     });
 
-    // Keyboard & Pointer inputs
     if (this.input.keyboard) {
       this.cursors = this.input.keyboard.createCursorKeys();
       this.wasd = {
@@ -391,7 +630,7 @@ export class PhaserGameScene extends Phaser.Scene {
 
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       if (this.paused || this.stageEnded) return;
-      if (pointer.wasTouch) return; // Touch fire handled by dedicated MobileControls fire button
+      if (pointer.wasTouch) return;
       if (pointer.leftButtonDown()) {
         this.mouseFireHeld = true;
       }
@@ -431,6 +670,7 @@ export class PhaserGameScene extends Phaser.Scene {
   private clearStageEntities() {
     for (const e of this.enemies) {
       e.sprite.destroy();
+      e.shadow.destroy();
       e.hpBg.destroy();
       e.hpFill.destroy();
     }
@@ -453,16 +693,22 @@ export class PhaserGameScene extends Phaser.Scene {
     this.loadedChunks.clear();
     this.persistentRuins.clear();
     this.persistentEvents.clear();
+    this.warehouseStates.clear();
+    this.activeWorldEvent = null;
+    this.eventZoneGraphics?.clear();
+    this.aimLaser?.clear();
     this.lockedEnemy = null;
   }
 
   private destroyChunkVisuals(vis: LoadedChunkVisuals) {
     vis.groundTile.destroy();
+    vis.ambientGraphics.destroy();
     vis.obstacleSprites.forEach((s) => s.destroy());
     vis.ruinSprite?.destroy();
     vis.ruinLabel?.destroy();
     vis.eventSprite?.destroy();
     vis.eventLabel?.destroy();
+    vis.warehouseCrateSprites?.forEach((c) => c.destroy());
   }
 
   private updateChunksAroundPlayer() {
@@ -470,20 +716,17 @@ export class PhaserGameScene extends Phaser.Scene {
     const pcx = Math.floor(this.playerSprite.x / CHUNK_SIZE);
     const pcy = Math.floor(this.playerSprite.y / CHUNK_SIZE);
 
-    const needed = new Set<string>();
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         const cx = pcx + dx;
         const cy = pcy + dy;
         const key = `${cx},${cy}`;
-        needed.add(key);
         if (!this.loadedChunks.has(key)) {
           this.loadChunkVisuals(cx, cy, save);
         }
       }
     }
 
-    // Unload distant chunks (> 2 chunks away)
     for (const [key, vis] of this.loadedChunks.entries()) {
       if (Math.abs(vis.data.cx - pcx) > 2 || Math.abs(vis.data.cy - pcy) > 2) {
         this.destroyChunkVisuals(vis);
@@ -495,7 +738,15 @@ export class PhaserGameScene extends Phaser.Scene {
   private loadChunkVisuals(cx: number, cy: number, save: SaveData) {
     const openedSet = new Set(save.openedRuins);
     const discoveredSet = new Set(save.discoveredRuins);
-    const data = generateChunk(save.worldSeed, cx, cy, this.stageConfig.biome, openedSet, discoveredSet);
+    const data = generateChunk(
+      save.worldSeed,
+      cx,
+      cy,
+      this.stageConfig.biome,
+      openedSet,
+      discoveredSet,
+      this.completedEvents
+    );
 
     const wx = cx * CHUNK_SIZE;
     const wy = cy * CHUNK_SIZE;
@@ -505,12 +756,35 @@ export class PhaserGameScene extends Phaser.Scene {
       .setDepth(0);
     this.worldLayer.add(groundTile);
 
+    // Subtle battlefield wear details (craters, tire tracks, terrain patches)
+    const ambientGraphics = this.add.graphics().setDepth(1);
+    for (const prop of data.ambientProps) {
+      if (prop.kind === 'crater') {
+        ambientGraphics.fillStyle(0x090b0d, 0.34);
+        ambientGraphics.fillEllipse(prop.x, prop.y, 34 * prop.scale, 24 * prop.scale);
+        ambientGraphics.lineStyle(1.5, 0x334155, 0.25);
+        ambientGraphics.strokeEllipse(prop.x, prop.y, 38 * prop.scale, 27 * prop.scale);
+      } else if (prop.kind === 'track') {
+        ambientGraphics.lineStyle(2, 0x0f172a, 0.22);
+        const dx = Math.cos(prop.angle) * 28 * prop.scale;
+        const dy = Math.sin(prop.angle) * 28 * prop.scale;
+        ambientGraphics.lineBetween(prop.x - dx, prop.y - dy, prop.x + dx, prop.y + dy);
+        ambientGraphics.lineBetween(prop.x - dx + 7, prop.y - dy + 5, prop.x + dx + 7, prop.y + dy + 5);
+      } else {
+        ambientGraphics.fillStyle(0x000000, 0.12);
+        ambientGraphics.fillEllipse(prop.x, prop.y, 44 * prop.scale, 28 * prop.scale);
+      }
+    }
+
     const t = getTranslations(save.settings.language);
     const labelFont = t.meta.dir === 'rtl' ? 'Vazirmatn, sans-serif' : 'Plus Jakarta Sans, sans-serif';
 
     const obstacleSprites: Phaser.GameObjects.Image[] = [];
     for (const obs of data.obstacles) {
       const sp = this.add.image(obs.x, obs.y, `tex_obs_${obs.kind}`).setDepth(this.yDepth(obs.y));
+      const drawW = Math.round(obs.w * 1.26);
+      const drawH = Math.round(obs.h * 1.26);
+      sp.setDisplaySize(Math.max(drawW, 68), Math.max(drawH, 68));
       obstacleSprites.push(sp);
     }
 
@@ -521,17 +795,18 @@ export class PhaserGameScene extends Phaser.Scene {
       this.persistentRuins.set(savedRuin.id, savedRuin);
       ruinSprite = this.add
         .image(savedRuin.x, savedRuin.y, savedRuin.opened ? 'tex_ruin_opened' : 'tex_ruin_locked')
+        .setDisplaySize(102, 102)
         .setDepth(savedRuin.opened ? 3 : this.yDepth(savedRuin.y));
       const ruinText = savedRuin.opened
         ? t.hud.openedRuinLabel
         : getLocalizedRuinName(save.settings.language, savedRuin.ruinType, getRuinNameIndex(savedRuin));
       ruinLabel = this.add
-        .text(savedRuin.x, savedRuin.y - 54, ruinText, {
+        .text(savedRuin.x, savedRuin.y - 58, ruinText, {
           fontFamily: labelFont,
           fontSize: '11px',
           color: savedRuin.opened ? '#10b981' : '#fbbf24',
-          backgroundColor: 'rgba(11,14,17,0.75)',
-          padding: { x: 5, y: 2 },
+          backgroundColor: 'rgba(11,14,17,0.82)',
+          padding: { x: 6, y: 2 },
         })
         .setOrigin(0.5)
         .setDepth(18)
@@ -540,17 +815,49 @@ export class PhaserGameScene extends Phaser.Scene {
 
     let eventSprite: Phaser.GameObjects.Image | undefined;
     let eventLabel: Phaser.GameObjects.Text | undefined;
+    let warehouseCrateSprites: Phaser.GameObjects.Image[] | undefined;
+
     if (data.event && !this.completedEvents.has(data.event.id)) {
       this.persistentEvents.set(data.event.id, data.event);
-      eventSprite = this.add.image(data.event.x, data.event.y, 'tex_event_crate').setDepth(this.yDepth(data.event.y));
+
+      // Initialize or recover persistent warehouse multi-crate state for this stage run
+      const whState =
+        data.event.type === 'equipment_warehouse'
+          ? this.warehouseStates.get(data.event.id) ?? createActiveEventState(data.event)
+          : null;
+      if (whState) {
+        this.warehouseStates.set(data.event.id, whState);
+      }
+
+      const mainStillVisible = !whState || !whState.caches[0].opened;
+      if (mainStillVisible) {
+        eventSprite = this.add
+          .image(data.event.x, data.event.y, `tex_evt_${data.event.type}`)
+          .setDisplaySize(84, 84)
+          .setDepth(this.yDepth(data.event.y));
+      }
+
+      if (whState) {
+        warehouseCrateSprites = [];
+        for (const node of whState.caches.slice(1)) {
+          if (!node.opened) {
+            const crateSp = this.add
+              .image(node.x, node.y, 'tex_obs_crate')
+              .setDisplaySize(54, 54)
+              .setDepth(this.yDepth(node.y));
+            warehouseCrateSprites.push(crateSp);
+          }
+        }
+      }
+
       const eventTitle = t.catalog.eventTitles[data.event.type] ?? data.event.title;
       eventLabel = this.add
-        .text(data.event.x, data.event.y - 38, eventTitle, {
+        .text(data.event.x, data.event.y - 46, eventTitle, {
           fontFamily: labelFont,
           fontSize: '11px',
           color: '#38bdf8',
-          backgroundColor: 'rgba(11,14,17,0.78)',
-          padding: { x: 5, y: 2 },
+          backgroundColor: 'rgba(11,14,17,0.82)',
+          padding: { x: 6, y: 2 },
         })
         .setOrigin(0.5)
         .setDepth(18);
@@ -559,11 +866,13 @@ export class PhaserGameScene extends Phaser.Scene {
     this.loadedChunks.set(data.key, {
       data,
       groundTile,
+      ambientGraphics,
       obstacleSprites,
       ruinSprite,
       ruinLabel,
       eventSprite,
       eventLabel,
+      warehouseCrateSprites,
     });
   }
 
@@ -621,25 +930,42 @@ export class PhaserGameScene extends Phaser.Scene {
     this.bridge.onToast(formatTemplate(t.notifications.bossDeployed, { name: bossName }), 'warning');
   }
 
-  private spawnEnemy(cfg: EnemyConfig, x: number, y: number, isMissionEnemy: boolean) {
+  private spawnEnemy(cfg: EnemyConfig, x: number, y: number, isMissionEnemy: boolean, ambushEventId?: string) {
     const stageMult = 1 + (this.stageConfig.stageNumber - 1) * 0.22;
     const maxHealth = Math.round(cfg.health * stageMult);
-    const sprite = this.add.image(x, y, `tex_enemy_${cfg.id}`).setDepth(this.yDepth(y));
+    const shadow = this.add
+      .image(x, y + cfg.radius * 0.65, 'tex_contact_shadow')
+      .setDisplaySize(cfg.radius * 2.0, cfg.radius * 1.1)
+      .setDepth(9);
+
+    const displayPx = cfg.isBoss ? Math.round(cfg.radius * 3.1) : Math.round(cfg.radius * 3.15);
+    const sprite = this.add
+      .sprite(x, y, `sheet_enemy_${cfg.id}`, 0)
+      .setDisplaySize(displayPx, displayPx)
+      .setDepth(this.yDepth(y));
+
+    if (this.anims.exists(`enemy_idle_${cfg.id}`)) {
+      sprite.play(`enemy_idle_${cfg.id}`);
+    }
+
     const barW = cfg.isBoss ? 68 : 34;
-    const hpBg = this.add.rectangle(x, y - cfg.radius - 10, barW, 5, 0x09090b, 0.85).setDepth(15);
-    const hpFill = this.add.rectangle(x, y - cfg.radius - 10, barW - 2, 3, cfg.isBoss ? 0xf59e0b : 0xef4444, 1).setDepth(16);
+    const hpBg = this.add.rectangle(x, y - cfg.radius - 14, barW, 5, 0x09090b, 0.85).setDepth(15);
+    const hpFill = this.add.rectangle(x, y - cfg.radius - 14, barW - 2, 3, cfg.isBoss ? 0xf59e0b : 0xef4444, 1).setDepth(16);
 
     this.enemies.push({
       uid: this.nextEnemyUid++,
       cfg,
       sprite,
+      shadow,
       hpBg,
       hpFill,
       health: maxHealth,
       maxHealth,
       isMissionEnemy,
+      ambushEventId,
       attackCooldown: 0.4 + Math.random() * 0.5,
       specialCooldown: 3.5,
+      attackAnimTimer: 0,
       phase: 1,
       hitFlashTimer: 0,
       slowTimer: 0,
@@ -650,7 +976,7 @@ export class PhaserGameScene extends Phaser.Scene {
   public update(_time: number, rawDeltaMs: number) {
     if (this.stageEnded || this.paused) return;
 
-    const dtMs = Math.min(rawDeltaMs, 50); // clamped delta
+    const dtMs = Math.min(rawDeltaMs, 50);
     if (this.hitstopMs > 0) {
       this.hitstopMs -= dtMs;
       return;
@@ -665,7 +991,6 @@ export class PhaserGameScene extends Phaser.Scene {
       return;
     }
 
-    // Cooldowns & buffs
     for (const id of Object.keys(this.abilityCooldowns) as AbilityId[]) {
       if (this.abilityCooldowns[id] > 0) {
         this.abilityCooldowns[id] = Math.max(0, this.abilityCooldowns[id] - dt);
@@ -675,8 +1000,10 @@ export class PhaserGameScene extends Phaser.Scene {
       this.adrenalineTimer = Math.max(0, this.adrenalineTimer - dt);
       if (this.adrenalineTimer === 0) this.recomputeStats();
     }
+    if (this.playerShootAnimTimer > 0) {
+      this.playerShootAnimTimer = Math.max(0, this.playerShootAnimTimer - dt);
+    }
 
-    // Heavy 5-piece set passive regen
     if (this.stats.activeSets.some((s) => s.setId === 'heavy' && s.unlockedTiers.includes(5))) {
       this.heavyRegenAccum += dt;
       if (this.heavyRegenAccum >= 1) {
@@ -687,9 +1014,10 @@ export class PhaserGameScene extends Phaser.Scene {
 
     const obstacles = this.getActiveObstacles();
 
-    this.updatePlayerMovement(dt, obstacles);
+    const isMoving = this.updatePlayerMovement(dt, obstacles);
     this.updateChunksAroundPlayer();
     this.updateTargeting(obstacles);
+    this.updatePlayerAnimation(isMoving);
     this.updateShootingAndReload(dt);
     this.updateDrone(dt, obstacles);
     this.updateBullets(dt, obstacles);
@@ -698,13 +1026,11 @@ export class PhaserGameScene extends Phaser.Scene {
     this.updateWorldInteractions(dt);
     this.updateCameraAndWeather(dt);
 
-    // Wave progression check
     const missionLiving = this.enemies.filter((e) => e.alive && e.isMissionEnemy).length;
     if (missionLiving === 0) {
       if (this.currentWaveIdx < this.stageConfig.waves.length - 1) {
         this.currentWaveIdx++;
         this.spawnCurrentWave();
-        // Progression checkpoint after Wave 1 and Wave 2
         this.paused = true;
         this.bridge.onCheckpointChoices();
       } else if (!this.bossSpawned) {
@@ -725,7 +1051,7 @@ export class PhaserGameScene extends Phaser.Scene {
     }
   }
 
-  private updatePlayerMovement(dt: number, obstacles: ObstacleRect[]) {
+  private updatePlayerMovement(dt: number, obstacles: ObstacleRect[]): boolean {
     let mx = this.mobileMoveVec.x;
     let my = this.mobileMoveVec.y;
 
@@ -737,7 +1063,9 @@ export class PhaserGameScene extends Phaser.Scene {
     }
 
     const mag = Math.hypot(mx, my);
+    let moving = false;
     if (mag > 0.01) {
+      moving = true;
       const nx = mx / Math.max(1, mag);
       const ny = my / Math.max(1, mag);
       const step = this.stats.movementSpeed * Math.min(1, mag) * dt;
@@ -745,20 +1073,16 @@ export class PhaserGameScene extends Phaser.Scene {
       const nextPos = this.resolveObstacleSlide(this.playerSprite.x + nx * step, this.playerSprite.y + ny * step, 17, obstacles);
       this.playerSprite.setPosition(nextPos.x, nextPos.y);
       this.playerSprite.setDepth(this.yDepth(nextPos.y));
-
-      this.walkAnimTime += dt * 13;
-      const bob = 1 + Math.sin(this.walkAnimTime) * 0.045;
-      this.playerSprite.setScale(bob, 1 / bob);
+      this.playerShadow.setPosition(nextPos.x, nextPos.y + 20);
 
       if (!this.lockedEnemy) {
-        this.playerSprite.rotation = Phaser.Math.Angle.RotateTo(this.playerSprite.rotation, Math.atan2(ny, nx), dt * 12);
+        this.playerAimAngle = Math.atan2(ny, nx);
       }
     } else {
-      this.playerSprite.setScale(1, 1);
       this.playerSprite.setDepth(this.yDepth(this.playerSprite.y));
+      this.playerShadow.setPosition(this.playerSprite.x, this.playerSprite.y + 20);
     }
 
-    // Hurt tint decay
     if (this.hurtFlashTimer > 0) {
       this.hurtFlashTimer -= dt;
       if (this.hurtFlashTimer <= 0) {
@@ -766,9 +1090,36 @@ export class PhaserGameScene extends Phaser.Scene {
       }
     }
 
-    // Reload bar position
-    this.reloadBg.setPosition(this.playerSprite.x, this.playerSprite.y + 32);
-    this.reloadFill.setPosition(this.playerSprite.x, this.playerSprite.y + 32);
+    this.reloadBg.setPosition(this.playerSprite.x, this.playerSprite.y + 34);
+    this.reloadFill.setPosition(this.playerSprite.x, this.playerSprite.y + 34);
+    return moving;
+  }
+
+  private updatePlayerAnimation(isMoving: boolean) {
+    if (this.hurtFlashTimer > 0.06 && this.anims.exists('player_hurt')) {
+      if (this.playerSprite.anims.currentAnim?.key !== 'player_hurt') {
+        this.playerSprite.play('player_hurt', true);
+      }
+      return;
+    }
+
+    const { dir, flipX } = mapAngleToDirection(this.playerAimAngle);
+    this.playerSprite.setRotation(0);
+    this.playerSprite.setFlipX(flipX);
+
+    let state = 'idle';
+    if (this.isReloading) {
+      state = 'reload';
+    } else if (this.playerShootAnimTimer > 0) {
+      state = 'shoot';
+    } else if (isMoving) {
+      state = 'walk';
+    }
+
+    const animKey = `player_${state}_${dir}`;
+    if (this.anims.exists(animKey) && this.playerSprite.anims.currentAnim?.key !== animKey) {
+      this.playerSprite.play(animKey, true);
+    }
   }
 
   private resolveObstacleSlide(x: number, y: number, radius: number, obstacles: ObstacleRect[]): { x: number; y: number } {
@@ -812,7 +1163,6 @@ export class PhaserGameScene extends Phaser.Scene {
     if (priority === 'strongest') {
       return enemy.maxHealth * 2 + (enemy.cfg.isBoss ? 5000 : 0) - dist * 0.25;
     }
-    // highest_threat
     const threat = enemy.cfg.damage * enemy.cfg.attackRate * 15 + (enemy.cfg.isBoss ? 1200 : 0) + Math.max(0, 500 - dist);
     return threat;
   }
@@ -840,7 +1190,6 @@ export class PhaserGameScene extends Phaser.Scene {
       }
     }
 
-    // Hysteresis target lock: hold current target while still valid within 115% range unless another target beats it significantly
     if (isValid(this.lockedEnemy, 1.15)) {
       const curScore = this.scoreTarget(this.lockedEnemy, priority);
       if (!best || best.uid === this.lockedEnemy.uid || bestScore < curScore + Math.abs(curScore) * 0.35 + 45) {
@@ -850,20 +1199,30 @@ export class PhaserGameScene extends Phaser.Scene {
 
     this.lockedEnemy = best;
     this.targetReticle.clear();
+    this.aimLaser.clear();
 
     if (this.lockedEnemy) {
-      const aimAngle = Phaser.Math.Angle.Between(
+      this.playerAimAngle = Phaser.Math.Angle.Between(
         this.playerSprite.x,
         this.playerSprite.y,
         this.lockedEnemy.sprite.x,
         this.lockedEnemy.sprite.y
       );
-      this.playerSprite.rotation = aimAngle;
 
-      const r = this.lockedEnemy.cfg.radius + 9;
       const ex = this.lockedEnemy.sprite.x;
       const ey = this.lockedEnemy.sprite.y;
-      this.targetReticle.lineStyle(2, 0xf59e0b, 0.9);
+      const r = this.lockedEnemy.cfg.radius + 10;
+
+      // Subtle tactical laser sight to locked hostile
+      this.aimLaser.lineStyle(1.2, 0xf59e0b, 0.28);
+      this.aimLaser.lineBetween(
+        this.playerSprite.x + Math.cos(this.playerAimAngle) * 26,
+        this.playerSprite.y + Math.sin(this.playerAimAngle) * 26,
+        ex,
+        ey
+      );
+
+      this.targetReticle.lineStyle(2, 0xf59e0b, 0.92);
       this.targetReticle.strokeCircle(ex, ey, r);
       this.targetReticle.lineBetween(ex - r - 4, ey, ex - r + 4, ey);
       this.targetReticle.lineBetween(ex + r - 4, ey, ex + r + 4, ey);
@@ -901,12 +1260,12 @@ export class PhaserGameScene extends Phaser.Scene {
 
     const save = this.bridge.getSaveData();
     const wep = WEAPONS_CATALOG[save.equippedWeaponId] ?? WEAPONS_CATALOG.m9_service;
-    const angle = this.playerSprite.rotation;
+    const angle = this.playerAimAngle;
     const pellets = wep.pellets ?? 1;
     const maxSpread = (1 - this.stats.accuracy) * 0.36 + (pellets > 1 ? 0.14 : 0);
 
-    const muzzleX = this.playerSprite.x + Math.cos(angle) * (wep.barrelLength + 12);
-    const muzzleY = this.playerSprite.y + Math.sin(angle) * (wep.barrelLength + 12);
+    const muzzleX = this.playerSprite.x + Math.cos(angle) * (wep.barrelLength + 10);
+    const muzzleY = this.playerSprite.y + Math.sin(angle) * (wep.barrelLength + 10);
 
     for (let p = 0; p < pellets; p++) {
       const spread = (Math.random() - 0.5) * 2 * maxSpread;
@@ -933,11 +1292,12 @@ export class PhaserGameScene extends Phaser.Scene {
       });
     }
 
-    // Muzzle flash + casing ejection + sound
+    this.playerShootAnimTimer = 0.16;
     this.muzzleSprite.setPosition(muzzleX, muzzleY);
     this.muzzleSprite.rotation = angle;
+    this.muzzleSprite.setScale(0.95 + Math.random() * 0.25);
     this.muzzleSprite.setVisible(true);
-    this.time.delayedCall(42, () => {
+    this.time.delayedCall(45, () => {
       if (this.muzzleSprite) this.muzzleSprite.setVisible(false);
     });
 
@@ -1040,7 +1400,6 @@ export class PhaserGameScene extends Phaser.Scene {
         continue;
       }
 
-      // Obstacle impact
       let hitWall = false;
       for (const obs of obstacles) {
         if (!obs.blocksBullets) continue;
@@ -1055,7 +1414,7 @@ export class PhaserGameScene extends Phaser.Scene {
         }
       }
       if (hitWall) {
-        this.spawnImpactSpark(b.sprite.x, b.sprite.y, 0xfbbf24);
+        this.spawnImpactSpark(b.sprite.x, b.sprite.y, 0xfbbf24, 5);
         b.active = false;
         continue;
       }
@@ -1064,7 +1423,7 @@ export class PhaserGameScene extends Phaser.Scene {
         for (const e of this.enemies) {
           if (!e.alive || b.hitIds.has(e.uid)) continue;
           const d = Phaser.Math.Distance.Between(b.sprite.x, b.sprite.y, e.sprite.x, e.sprite.y);
-          if (d <= e.cfg.radius + 7) {
+          if (d <= e.cfg.radius + 9) {
             b.hitIds.add(e.uid);
             this.damageEnemy(e, b.damage, b.isCrit, b.ignoreArmorPct, b.slowsTarget);
             b.pierceLeft--;
@@ -1076,7 +1435,7 @@ export class PhaserGameScene extends Phaser.Scene {
         }
       } else {
         const d = Phaser.Math.Distance.Between(b.sprite.x, b.sprite.y, this.playerSprite.x, this.playerSprite.y);
-        if (d <= 17) {
+        if (d <= 18) {
           this.damagePlayer(b.damage);
           b.active = false;
         }
@@ -1102,9 +1461,8 @@ export class PhaserGameScene extends Phaser.Scene {
 
     this.sessionDamageDealt += finalDmg;
     audioSystem.playHit(isCrit);
-    this.spawnImpactSpark(e.sprite.x, e.sprite.y, isCrit ? 0xf59e0b : 0xef4444);
+    this.spawnImpactSpark(e.sprite.x, e.sprite.y, isCrit ? 0xf59e0b : 0xef4444, isCrit ? 8 : 5);
 
-    // Assault 5-piece crit lifesteal
     if (isCrit && this.stats.activeSets.some((s) => s.setId === 'assault' && s.unlockedTiers.includes(5))) {
       this.playerHealth = Math.min(this.stats.maxHealth, this.playerHealth + 4);
     }
@@ -1116,7 +1474,12 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   private handleEnemyKilled(e: ActiveEnemy) {
+    const ex = e.sprite.x;
+    const ey = e.sprite.y;
+    this.spawnExplosionVfx(ex, ey, e.cfg.isBoss ? 1.5 : 0.72, e.cfg.accentHex);
+
     e.sprite.destroy();
+    e.shadow.destroy();
     e.hpBg.destroy();
     e.hpFill.destroy();
 
@@ -1140,7 +1503,6 @@ export class PhaserGameScene extends Phaser.Scene {
     this.sessionScore += score;
 
     const t = getTranslations(save.settings.language);
-    // Key Drop + Pity System
     let droppedKey: KeyType | undefined;
     if (e.cfg.keyDropChance > 0) {
       const pityTriggered = save.keyPityCounter >= 4;
@@ -1156,7 +1518,6 @@ export class PhaserGameScene extends Phaser.Scene {
       }
     }
 
-    // Occasional equipment drop from Elites/Bosses
     let droppedItem: EquipmentItem | undefined;
     if (e.cfg.isBoss || (e.cfg.category === 'elite' && Math.random() < 0.35)) {
       const rarities: Rarity[] = e.cfg.isBoss ? ['Rare', 'Epic', 'Legendary'] : ['Uncommon', 'Rare', 'Epic'];
@@ -1182,6 +1543,7 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   private damagePlayer(rawDamage: number) {
+    if (this.stageEnded) return;
     const dmg = Math.max(1, Math.round(rawDamage * (1 - this.stats.damageReduction)));
     this.playerHealth -= dmg;
     this.sessionDamageReceived += dmg;
@@ -1191,6 +1553,9 @@ export class PhaserGameScene extends Phaser.Scene {
 
     if (this.playerHealth <= 0) {
       this.playerHealth = 0;
+      if (this.anims.exists('player_death')) {
+        this.playerSprite.play('player_death', true);
+      }
       this.finishStage(false, 'killed');
     }
   }
@@ -1210,12 +1575,15 @@ export class PhaserGameScene extends Phaser.Scene {
       if (e.slowTimer > 0) e.slowTimer -= dt;
       if (e.attackCooldown > 0) e.attackCooldown -= dt;
       if (e.specialCooldown > 0) e.specialCooldown -= dt;
+      if (e.attackAnimTimer > 0) e.attackAnimTimer = Math.max(0, e.attackAnimTimer - dt);
 
       const dist = Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, this.playerSprite.x, this.playerSprite.y);
       const angleToPlayer = Phaser.Math.Angle.Between(e.sprite.x, e.sprite.y, this.playerSprite.x, this.playerSprite.y);
-      e.sprite.rotation = angleToPlayer;
 
-      // Boss Phase Attacks
+      // Keep 2.5D enemy upright and mirror horizontally based on player position
+      e.sprite.setRotation(0);
+      e.sprite.setFlipX(this.playerSprite.x < e.sprite.x);
+
       if (e.cfg.isBoss) {
         if (e.health < e.maxHealth * 0.5 && e.phase === 1) {
           e.phase = 2;
@@ -1229,14 +1597,15 @@ export class PhaserGameScene extends Phaser.Scene {
           e.specialCooldown = e.phase === 2 ? 3.2 : 4.6;
         }
       } else if (e.cfg.id === 'grenadier' && dist < e.cfg.attackRange && e.specialCooldown <= 0) {
-        // Telegraphed mortar shot
         this.spawnTelegraph(this.playerSprite.x, this.playerSprite.y, 64, 1.05, e.cfg.damage);
+        e.attackAnimTimer = 0.25;
         e.specialCooldown = 3.4;
       }
 
-      // Movement & Whisker Obstacle Steering
       const stopDist = e.cfg.attackRange > 80 ? e.cfg.attackRange * 0.72 : e.cfg.radius + 16;
+      let isMoving = false;
       if (dist > stopDist) {
+        isMoving = true;
         const moveSpd = e.cfg.speed * (e.slowTimer > 0 ? 0.55 : 1.0);
         const steerAngle = this.computeSteeringAngle(e.sprite.x, e.sprite.y, angleToPlayer, e.cfg.radius, obstacles);
         const nx = e.sprite.x + Math.cos(steerAngle) * moveSpd * dt;
@@ -1245,12 +1614,13 @@ export class PhaserGameScene extends Phaser.Scene {
         e.sprite.setPosition(resolved.x, resolved.y);
       }
       e.sprite.setDepth(this.yDepth(e.sprite.y));
+      e.shadow.setPosition(e.sprite.x, e.sprite.y + e.cfg.radius * 0.65);
 
-      // Standard Attack
       if (dist <= e.cfg.attackRange + 8 && e.attackCooldown <= 0) {
         if (e.cfg.attackRange <= 75) {
           this.damagePlayer(e.cfg.damage);
           e.attackCooldown = 1 / e.cfg.attackRate;
+          e.attackAnimTimer = 0.24;
         } else if (this.hasLineOfSight(e.sprite.x, e.sprite.y, this.playerSprite.x, this.playerSprite.y, obstacles)) {
           const burst = e.cfg.category === 'elite' ? 2 : 1;
           for (let k = 0; k < burst; k++) {
@@ -1273,13 +1643,23 @@ export class PhaserGameScene extends Phaser.Scene {
             });
           }
           e.attackCooldown = 1 / e.cfg.attackRate;
+          e.attackAnimTimer = 0.24;
         }
       }
 
-      // Sync health bar
+      const targetAnim =
+        e.attackAnimTimer > 0
+          ? `enemy_attack_${e.cfg.id}`
+          : isMoving
+            ? `enemy_walk_${e.cfg.id}`
+            : `enemy_idle_${e.cfg.id}`;
+      if (this.anims.exists(targetAnim) && e.sprite.anims.currentAnim?.key !== targetAnim) {
+        e.sprite.play(targetAnim, true);
+      }
+
       const barW = e.cfg.isBoss ? 68 : 34;
-      e.hpBg.setPosition(e.sprite.x, e.sprite.y - e.cfg.radius - 10);
-      e.hpFill.setPosition(e.sprite.x, e.sprite.y - e.cfg.radius - 10);
+      e.hpBg.setPosition(e.sprite.x, e.sprite.y - e.cfg.radius - 14);
+      e.hpFill.setPosition(e.sprite.x, e.sprite.y - e.cfg.radius - 14);
       e.hpFill.width = Math.max(1, (barW - 2) * Math.max(0, e.health / e.maxHealth));
     }
   }
@@ -1309,9 +1689,9 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   private executeBossSpecial(boss: ActiveEnemy) {
+    boss.attackAnimTimer = 0.35;
     const arch = boss.cfg.bossArchetype ?? 'juggernaut';
     if (arch === 'juggernaut') {
-      // Radial shrapnel ring
       const count = boss.phase === 2 ? 12 : 8;
       for (let i = 0; i < count; i++) {
         const ang = (Math.PI * 2 * i) / count;
@@ -1334,7 +1714,6 @@ export class PhaserGameScene extends Phaser.Scene {
       }
       this.spawnTelegraph(this.playerSprite.x, this.playerSprite.y, 78, 1.0, boss.cfg.damage);
     } else if (arch === 'phantom') {
-      // Dash flank + summon scout
       const flankAng = Math.random() * Math.PI * 2;
       boss.sprite.setPosition(
         this.playerSprite.x + Math.cos(flankAng) * 260,
@@ -1345,7 +1724,6 @@ export class PhaserGameScene extends Phaser.Scene {
       }
       this.spawnTelegraph(this.playerSprite.x, this.playerSprite.y, 70, 0.9, boss.cfg.damage);
     } else {
-      // Dreadnought triple artillery barrage
       for (let k = 0; k < 3; k++) {
         const ox = (Math.random() - 0.5) * 140;
         const oy = (Math.random() - 0.5) * 140;
@@ -1373,7 +1751,7 @@ export class PhaserGameScene extends Phaser.Scene {
 
       if (t.timer >= t.duration) {
         audioSystem.playExplosion();
-        this.spawnImpactSpark(t.x, t.y, 0xf97316, 16);
+        this.spawnExplosionVfx(t.x, t.y, 1.05, 0xf97316);
         if (Phaser.Math.Distance.Between(t.x, t.y, this.playerSprite.x, this.playerSprite.y) <= t.radius) {
           this.damagePlayer(t.damage);
         }
@@ -1394,13 +1772,13 @@ export class PhaserGameScene extends Phaser.Scene {
     const lvl = owned.level;
 
     if (id === 'grenade') {
-      const tx = this.lockedEnemy ? this.lockedEnemy.sprite.x : this.playerSprite.x + Math.cos(this.playerSprite.rotation) * 180;
-      const ty = this.lockedEnemy ? this.lockedEnemy.sprite.y : this.playerSprite.y + Math.sin(this.playerSprite.rotation) * 180;
+      const tx = this.lockedEnemy ? this.lockedEnemy.sprite.x : this.playerSprite.x + Math.cos(this.playerAimAngle) * 180;
+      const ty = this.lockedEnemy ? this.lockedEnemy.sprite.y : this.playerSprite.y + Math.sin(this.playerAimAngle) * 180;
       const blastR = 125 + lvl * 12;
       const dmg = 115 + lvl * 35;
       audioSystem.playExplosion();
       this.shakeIntensity = Math.max(this.shakeIntensity, 8);
-      this.spawnImpactSpark(tx, ty, 0xf59e0b, 20);
+      this.spawnExplosionVfx(tx, ty, 1.35, 0xf59e0b);
       for (const e of [...this.enemies]) {
         if (e.alive && Phaser.Math.Distance.Between(tx, ty, e.sprite.x, e.sprite.y) <= blastR) {
           this.damageEnemy(e, dmg, true, 0.3, false);
@@ -1417,8 +1795,8 @@ export class PhaserGameScene extends Phaser.Scene {
       audioSystem.playUiClick(780);
       this.bridge.onToast(t.notifications.droneDeployed, 'info');
     } else if (id === 'airstrike') {
-      const cx = this.lockedEnemy ? this.lockedEnemy.sprite.x : this.playerSprite.x + Math.cos(this.playerSprite.rotation) * 200;
-      const cy = this.lockedEnemy ? this.lockedEnemy.sprite.y : this.playerSprite.y + Math.sin(this.playerSprite.rotation) * 200;
+      const cx = this.lockedEnemy ? this.lockedEnemy.sprite.x : this.playerSprite.x + Math.cos(this.playerAimAngle) * 200;
+      const cy = this.lockedEnemy ? this.lockedEnemy.sprite.y : this.playerSprite.y + Math.sin(this.playerAimAngle) * 200;
       this.bridge.onToast(t.notifications.airstrikeInbound, 'warning');
       for (let s = 0; s < 3; s++) {
         const sx = cx + (Math.random() - 0.5) * 120;
@@ -1427,7 +1805,7 @@ export class PhaserGameScene extends Phaser.Scene {
           if (this.stageEnded) return;
           audioSystem.playExplosion();
           this.shakeIntensity = Math.max(this.shakeIntensity, 10);
-          this.spawnImpactSpark(sx, sy, 0xef4444, 24);
+          this.spawnExplosionVfx(sx, sy, 1.45, 0xef4444);
           for (const e of [...this.enemies]) {
             if (e.alive && Phaser.Math.Distance.Between(sx, sy, e.sprite.x, e.sprite.y) <= 145) {
               this.damageEnemy(e, 165 + lvl * 45, true, 0.4, false);
@@ -1448,22 +1826,60 @@ export class PhaserGameScene extends Phaser.Scene {
     const mult = save.settings.graphicsQuality === 'low' ? 0.4 : save.settings.graphicsQuality === 'medium' ? 0.7 : 1;
     const total = Math.max(2, Math.round(count * mult));
     for (let i = 0; i < total; i++) {
-      const p = this.add.circle(x, y, 2 + Math.random() * 2.5, color).setDepth(19);
+      const sp = this.add.image(x, y, 'tex_spark').setDepth(19).setTint(color);
       const ang = Math.random() * Math.PI * 2;
+      sp.rotation = ang;
+      sp.setScale(0.55 + Math.random() * 0.6);
       const dist = 16 + Math.random() * 34;
       this.tweens.add({
-        targets: p,
+        targets: sp,
         x: x + Math.cos(ang) * dist,
         y: y + Math.sin(ang) * dist,
         alpha: 0,
-        scale: 0.2,
-        duration: 210 + Math.random() * 140,
-        onComplete: () => p.destroy(),
+        scaleX: 0.2,
+        duration: 180 + Math.random() * 140,
+        onComplete: () => sp.destroy(),
       });
     }
   }
 
-  private getNearbyInteractable(): { type: 'ruin'; ruin: RuinData } | { type: 'event'; event: WorldEventData } | null {
+  private spawnExplosionVfx(x: number, y: number, scale = 1, tint = 0xf97316) {
+    const save = this.bridge.getSaveData();
+    const ring = this.add.image(x, y, 'tex_shockwave_ring').setDepth(18).setTint(tint).setScale(0.25 * scale);
+    this.tweens.add({
+      targets: ring,
+      scale: 1.45 * scale,
+      alpha: 0,
+      duration: 280,
+      onComplete: () => ring.destroy(),
+    });
+
+    if (save.settings.graphicsQuality !== 'low') {
+      const smokeCount = save.settings.graphicsQuality === 'high' ? 4 : 2;
+      for (let i = 0; i < smokeCount; i++) {
+        const sm = this.add
+          .image(x + (Math.random() - 0.5) * 16, y + (Math.random() - 0.5) * 16, 'tex_smoke_puff')
+          .setDepth(17)
+          .setScale(0.5 * scale)
+          .setAlpha(0.75);
+        this.tweens.add({
+          targets: sm,
+          y: sm.y - 22 * scale,
+          scale: 1.55 * scale,
+          alpha: 0,
+          duration: 420 + i * 70,
+          onComplete: () => sm.destroy(),
+        });
+      }
+    }
+
+    this.spawnImpactSpark(x, y, tint, Math.round(12 * scale));
+  }
+
+  private getNearbyInteractable():
+    | { type: 'ruin'; ruin: RuinData }
+    | { type: 'event'; event: WorldEventData; cacheIndex?: number }
+    | null {
     for (const chunk of this.loadedChunks.values()) {
       if (chunk.data.ruin) {
         const r = this.persistentRuins.get(chunk.data.ruin.id) ?? chunk.data.ruin;
@@ -1472,17 +1888,144 @@ export class PhaserGameScene extends Phaser.Scene {
       }
       if (chunk.data.event && !this.completedEvents.has(chunk.data.event.id)) {
         const ev = chunk.data.event;
-        const d = Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, ev.x, ev.y);
-        if (d < 80) return { type: 'event', event: ev };
+        if (ev.type === 'equipment_warehouse') {
+          const whState = this.warehouseStates.get(ev.id) ?? createActiveEventState(ev);
+          this.warehouseStates.set(ev.id, whState);
+          let bestIdx: number | undefined;
+          let bestDist = 92;
+          for (const node of whState.caches) {
+            if (node.opened) continue;
+            const d = Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, node.x, node.y);
+            if (d < bestDist) {
+              bestDist = d;
+              bestIdx = node.index;
+            }
+          }
+          if (bestIdx !== undefined) {
+            return { type: 'event', event: ev, cacheIndex: bestIdx };
+          }
+        } else {
+          // Don't prompt to re-trigger an already-active timed/ambush event
+          if (this.activeWorldEvent?.event.id === ev.id) continue;
+          const d = Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, ev.x, ev.y);
+          if (d < 88) return { type: 'event', event: ev };
+        }
       }
     }
     return null;
   }
 
+  private spawnEventEnemyIds(ids: string[], cx: number, cy: number, radiusMin: number, radiusMax: number, eventId: string) {
+    for (const id of ids) {
+      const cfg = ENEMIES_CATALOG[id] ?? ENEMIES_CATALOG.grunt;
+      const ang = Math.random() * Math.PI * 2;
+      const rad = radiusMin + Math.random() * (radiusMax - radiusMin);
+      this.spawnEnemy(cfg, cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad, false, eventId);
+    }
+  }
+
+  private startWorldEvent(ev: WorldEventData) {
+    if (this.completedEvents.has(ev.id) || this.activeWorldEvent?.event.id === ev.id) return;
+    const save = this.bridge.getSaveData();
+    const t = getTranslations(save.settings.language);
+    const state = createActiveEventState(ev);
+    this.activeWorldEvent = state;
+
+    if (ev.type === 'supply_drop') {
+      audioSystem.playUiClick(740);
+      this.bridge.onToast(t.notifications.supplySecuring, 'info');
+    } else if (ev.type === 'ambush') {
+      const ids = getAmbushSpawnIds(this.stageConfig.stageNumber);
+      state.ambushSpawnedCount = ids.length;
+      this.spawnEventEnemyIds(ids, ev.x, ev.y, 175, 255, ev.id);
+      audioSystem.playExplosion();
+      this.shakeIntensity = Math.max(this.shakeIntensity, 5.5);
+      this.bridge.onToast(t.notifications.ambushTriggered, 'warning');
+    } else if (ev.type === 'survivor_rescue') {
+      audioSystem.playUiClick(820);
+      this.bridge.onToast(
+        formatTemplate(t.notifications.rescueStarted, { sec: Math.round(RESCUE_HOLD_DURATION_SEC) }),
+        'warning'
+      );
+    }
+  }
+
+  private completeWorldEvent(state: ActiveWorldEventState) {
+    const ev = state.event;
+    if (this.completedEvents.has(ev.id)) return;
+
+    this.completedEvents.add(ev.id);
+    ev.completed = true;
+    this.persistentEvents.delete(ev.id);
+    this.warehouseStates.delete(ev.id);
+    if (this.activeWorldEvent?.event.id === ev.id) {
+      this.activeWorldEvent = null;
+    }
+    this.eventZoneGraphics.clear();
+
+    for (const vis of this.loadedChunks.values()) {
+      if (vis.data.event?.id === ev.id) {
+        vis.eventSprite?.destroy();
+        vis.eventSprite = undefined;
+        vis.eventLabel?.destroy();
+        vis.eventLabel = undefined;
+        vis.warehouseCrateSprites?.forEach((c) => c.destroy());
+        vis.warehouseCrateSprites = undefined;
+      }
+    }
+
+    const save = this.bridge.getSaveData();
+    const t = getTranslations(save.settings.language);
+    const reward = buildEventCompletionReward(ev, this.stageConfig.stageNumber);
+
+    this.sessionCoins += reward.coins;
+    this.sessionGems += reward.gems;
+    this.sessionScore += reward.score;
+    this.sessionMaterials += reward.materials;
+    if (reward.healAmount > 0) {
+      this.playerHealth = Math.min(this.stats.maxHealth, this.playerHealth + reward.healAmount);
+    }
+    if (reward.refillAmmo) {
+      this.isReloading = false;
+      this.ammo = this.stats.magazineCapacity;
+      this.reloadBg.setVisible(false);
+      this.reloadFill.setVisible(false);
+    }
+    if (reward.guaranteedItem) {
+      this.sessionLoot.push(reward.guaranteedItem);
+    }
+
+    let droppedKey: KeyType | undefined;
+    if (reward.keyDropChance > 0 && Math.random() < reward.keyDropChance) {
+      const keys: KeyType[] = ['shelter', 'weapon_storage', 'vault', 'classified'];
+      droppedKey = keys[Math.min(3, Math.floor(Math.random() * (1 + Math.ceil(this.stageConfig.stageNumber / 2))))];
+      this.bridge.onToast(
+        formatTemplate(t.notifications.keyRecovered, { key: t.enums.keys[droppedKey] ?? droppedKey }),
+        'loot'
+      );
+    }
+
+    this.spawnImpactSpark(ev.x, ev.y, 0x38bdf8, 16);
+    audioSystem.playLootChime();
+
+    this.bridge.onCollectLoot({
+      coins: reward.coins,
+      gems: reward.gems || undefined,
+      score: reward.score,
+      materials: reward.materials || undefined,
+      key: droppedKey,
+      item: reward.guaranteedItem,
+      eventCompletedId: ev.id,
+    });
+
+    const title = t.catalog.eventTitles[ev.type] ?? ev.title;
+    this.bridge.onToast(formatTemplate(t.notifications.eventSecured, { title, coins: reward.coins }), 'loot');
+  }
+
   private updateWorldInteractions(dt: number) {
     const save = this.bridge.getSaveData();
     const t = getTranslations(save.settings.language);
-    // Discover ruins when within detection range
+
     for (const chunk of this.loadedChunks.values()) {
       if (chunk.data.ruin) {
         const r = this.persistentRuins.get(chunk.data.ruin.id) ?? chunk.data.ruin;
@@ -1498,10 +2041,67 @@ export class PhaserGameScene extends Phaser.Scene {
           }
         }
       }
+
+      // Auto-trigger ambush when player walks inside trigger perimeter
+      if (chunk.data.event && !this.completedEvents.has(chunk.data.event.id)) {
+        const ev = chunk.data.event;
+        if (ev.type === 'ambush' && !this.activeWorldEvent) {
+          const d = Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, ev.x, ev.y);
+          if (d <= AMBUSH_TRIGGER_RADIUS) {
+            this.startWorldEvent(ev);
+          }
+        }
+      }
     }
 
-    // Periodic optional ambush/event reminder timer
-    this.worldEventSpawnTimer += dt;
+    // Advance & render active world event perimeter
+    this.eventZoneGraphics.clear();
+    if (!this.activeWorldEvent) return;
+
+    const active = this.activeWorldEvent;
+    const ev = active.event;
+    const distToEv = Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, ev.x, ev.y);
+
+    if (ev.type === 'supply_drop' || ev.type === 'survivor_rescue') {
+      const prevInZone = active.inZone;
+      const step = advanceTimedEventState(active, dt, distToEv);
+      const radius = ev.type === 'supply_drop' ? SUPPLY_ZONE_RADIUS : RESCUE_ZONE_RADIUS;
+      const pct = Math.min(1, active.elapsed / Math.max(0.1, active.duration));
+      const color = ev.type === 'supply_drop' ? 0x38bdf8 : 0x10b981;
+
+      this.eventZoneGraphics.lineStyle(2.5, step.inZone ? color : 0xf59e0b, 0.8);
+      this.eventZoneGraphics.strokeCircle(ev.x, ev.y, radius);
+      this.eventZoneGraphics.fillStyle(color, step.inZone ? 0.12 : 0.05);
+      this.eventZoneGraphics.fillCircle(ev.x, ev.y, radius);
+
+      // Progress arc around objective
+      this.eventZoneGraphics.lineStyle(4, 0xfbbf24, 0.95);
+      this.eventZoneGraphics.beginPath();
+      this.eventZoneGraphics.arc(ev.x, ev.y, 44, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * pct, false);
+      this.eventZoneGraphics.strokePath();
+
+      if (prevInZone && !step.inZone) {
+        this.bridge.onToast(t.notifications.eventHoldZone, 'warning');
+      }
+
+      if (step.triggerRescueWave1) {
+        this.spawnEventEnemyIds(getRescueWaveIds(1, this.stageConfig.stageNumber), ev.x, ev.y, 240, 320, ev.id);
+      }
+      if (step.triggerRescueWave2) {
+        this.spawnEventEnemyIds(getRescueWaveIds(2, this.stageConfig.stageNumber), ev.x, ev.y, 240, 330, ev.id);
+      }
+
+      if (step.completed) {
+        this.completeWorldEvent(active);
+      }
+    } else if (ev.type === 'ambush') {
+      const livingAmbushers = this.enemies.filter((e) => e.alive && e.ambushEventId === ev.id).length;
+      this.eventZoneGraphics.lineStyle(2, 0xef4444, 0.7);
+      this.eventZoneGraphics.strokeCircle(ev.x, ev.y, AMBUSH_TRIGGER_RADIUS);
+      if (livingAmbushers === 0) {
+        this.completeWorldEvent(active);
+      }
+    }
   }
 
   private tryInteractNearby() {
@@ -1527,7 +2127,6 @@ export class PhaserGameScene extends Phaser.Scene {
       vis?.ruinSprite?.setTexture('tex_ruin_opened').setDepth(3);
       vis?.ruinLabel?.setText(t.hud.openedRuinLabel).setColor('#10b981');
 
-      // Generate guaranteed rare ruin reward
       const exclusiveIds = ['classified_helmet', 'classified_vest', 'assault_vest', 'recon_helmet', 'heavy_vest'];
       const rarities: Rarity[] = r.ruinType === 'classified' || r.ruinType === 'vault' ? ['Epic', 'Legendary'] : ['Rare', 'Epic'];
       const rarity = rarities[Math.floor(Math.random() * rarities.length)];
@@ -1543,6 +2142,7 @@ export class PhaserGameScene extends Phaser.Scene {
       this.sessionLoot.push(item);
 
       audioSystem.playLootChime();
+      this.spawnImpactSpark(r.x, r.y, 0xfbbf24, 16);
       this.bridge.onCollectLoot({
         coins: bonusCoins,
         gems: bonusGems,
@@ -1559,21 +2159,51 @@ export class PhaserGameScene extends Phaser.Scene {
       );
     } else if (target.type === 'event') {
       const ev = target.event;
-      this.completedEvents.add(ev.id);
-      ev.completed = true;
-      for (const vis of this.loadedChunks.values()) {
-        if (vis.data.event?.id === ev.id) {
-          vis.eventSprite?.destroy();
-          vis.eventLabel?.destroy();
+      if (ev.type === 'equipment_warehouse') {
+        const whState = this.warehouseStates.get(ev.id) ?? createActiveEventState(ev);
+        this.warehouseStates.set(ev.id, whState);
+        const idx = target.cacheIndex ?? 0;
+        const res = openWarehouseCache(whState, idx);
+        if (!res.newlyOpened) return;
+
+        // Destroy the specific crate/locker visual for this node
+        const node = whState.caches[idx];
+        this.spawnImpactSpark(node.x, node.y, 0x38bdf8, 10);
+        for (const vis of this.loadedChunks.values()) {
+          if (vis.data.event?.id !== ev.id) continue;
+          if (idx === 0) {
+            vis.eventSprite?.destroy();
+            vis.eventSprite = undefined;
+          } else if (vis.warehouseCrateSprites) {
+            const matchIdx = vis.warehouseCrateSprites.findIndex(
+              (sp) => Math.abs(sp.x - node.x) < 6 && Math.abs(sp.y - node.y) < 6
+            );
+            if (matchIdx >= 0) {
+              vis.warehouseCrateSprites[matchIdx].destroy();
+              vis.warehouseCrateSprites.splice(matchIdx, 1);
+            }
+          }
         }
+
+        if (res.allOpened) {
+          this.completeWorldEvent(whState);
+        } else {
+          this.sessionCoins += 20;
+          this.sessionMaterials += 3;
+          audioSystem.playLootChime();
+          this.bridge.onCollectLoot({ coins: 20, materials: 3 });
+          this.bridge.onToast(
+            formatTemplate(t.notifications.warehouseCacheOpened, {
+              opened: res.openedCount,
+              total: res.totalCount,
+              materials: 3,
+            }),
+            'loot'
+          );
+        }
+      } else {
+        this.startWorldEvent(ev);
       }
-      this.sessionCoins += ev.rewardCoins;
-      this.sessionScore += ev.rewardScore;
-      this.playerHealth = Math.min(this.stats.maxHealth, this.playerHealth + 25);
-      audioSystem.playLootChime();
-      this.bridge.onCollectLoot({ coins: ev.rewardCoins, score: ev.rewardScore });
-      const title = t.catalog.eventTitles[ev.type] ?? ev.title;
-      this.bridge.onToast(formatTemplate(t.notifications.eventSecured, { title, coins: ev.rewardCoins }), 'loot');
     }
   }
 
@@ -1649,43 +2279,59 @@ export class PhaserGameScene extends Phaser.Scene {
     this.touchFireHeld = false;
 
     const save = this.bridge.getSaveData();
-    const remaining = Math.round(this.timeRemainingSec);
-    const ratio = remaining / this.stageConfig.timeLimitSeconds;
-
-    const speedBonusScore = victory ? Math.round(ratio * 450) : 0;
-    const speedBonusCoins = victory ? Math.round(ratio * 140) : 0;
-    const stageCoins = victory ? this.stageConfig.rewardCoins + speedBonusCoins : Math.round(this.sessionCoins * 0.4);
-    const stageGems = victory ? this.stageConfig.rewardGems : 0;
-    const stageScore = victory ? this.stageConfig.rewardScore + speedBonusScore : 0;
-    const stageMaterials = victory ? 6 + this.stageConfig.stageNumber * 2 : 2;
-
-    const totalStageScore = this.sessionScore + stageScore;
-    const prevBestScore = save.records.bestStageScore[this.stageConfig.stageNumber] ?? 0;
-
-    const result: StageResult = {
-      stageNumber: this.stageConfig.stageNumber,
-      stageName: this.stageConfig.name,
+    const result = buildStageResult({
+      stageConfig: this.stageConfig,
+      save,
       victory,
       failureReason,
       completionTimeSec: Math.round(this.stageElapsedSec),
-      remainingTimeSec: remaining,
-      enemiesKilled: this.sessionKills,
-      elitesKilled: this.sessionElites,
-      bossDefeated: this.bossDefeated,
-      damageDealt: this.sessionDamageDealt,
-      damageReceived: this.sessionDamageReceived,
-      coinsEarned: this.sessionCoins + stageCoins,
-      gemsEarned: this.sessionGems + stageGems,
-      scoreEarned: totalStageScore,
-      speedBonusScore,
-      speedBonusCoins,
-      materialsEarned: this.sessionMaterials + stageMaterials,
-      lootFound: this.sessionLoot,
-      newBestStage: victory && this.stageConfig.stageNumber > save.highestCompletedStage,
-      newBestScore: victory && totalStageScore > prevBestScore,
-    };
+      remainingTimeSec: Math.round(this.timeRemainingSec),
+      session: {
+        coins: this.sessionCoins,
+        gems: this.sessionGems,
+        score: this.sessionScore,
+        materials: this.sessionMaterials,
+        kills: this.sessionKills,
+        elites: this.sessionElites,
+        bossDefeated: this.bossDefeated,
+        damageDealt: this.sessionDamageDealt,
+        damageReceived: this.sessionDamageReceived,
+        lootFound: this.sessionLoot,
+      },
+    });
 
     this.bridge.onStageFinished(result);
+  }
+
+  private formatActiveEventHudText(lang: SaveData['settings']['language']): string | null {
+    const t = getTranslations(lang);
+    if (this.activeWorldEvent) {
+      const ev = this.activeWorldEvent.event;
+      if (ev.type === 'supply_drop') {
+        const pct = Math.min(100, Math.round((this.activeWorldEvent.elapsed / Math.max(0.1, this.activeWorldEvent.duration)) * 100));
+        return formatTemplate(t.hud.activeEventSupply, { pct });
+      }
+      if (ev.type === 'ambush') {
+        const remaining = this.enemies.filter((e) => e.alive && e.ambushEventId === ev.id).length;
+        return formatTemplate(t.hud.activeEventAmbush, { n: remaining });
+      }
+      if (ev.type === 'survivor_rescue') {
+        const sec = Math.max(0, Math.ceil(this.activeWorldEvent.duration - this.activeWorldEvent.elapsed));
+        return formatTemplate(t.hud.activeEventRescue, { sec });
+      }
+    }
+    // Check if player has partially looted an equipment warehouse nearby
+    for (const [evId, wh] of this.warehouseStates.entries()) {
+      if (this.completedEvents.has(evId)) continue;
+      const opened = wh.caches.filter((c) => c.opened).length;
+      if (opened > 0 && opened < wh.caches.length) {
+        const d = Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, wh.event.x, wh.event.y);
+        if (d < 420) {
+          return formatTemplate(t.hud.activeEventWarehouse, { opened, total: wh.caches.length });
+        }
+      }
+    }
+    return null;
   }
 
   private pushHudSnapshot() {
@@ -1714,8 +2360,22 @@ export class PhaserGameScene extends Phaser.Scene {
           ? formatTemplate(t.hud.unlockPrompt, { name: ruinName, key: keyName })
           : formatTemplate(t.hud.lockedPrompt, { key: keyName });
     } else if (nearby?.type === 'event') {
-      const evTitle = t.catalog.eventTitles[nearby.event.type] ?? nearby.event.title;
-      nearbyInteractPrompt = formatTemplate(t.hud.securePrompt, { title: evTitle });
+      const ev = nearby.event;
+      if (ev.type === 'supply_drop') {
+        nearbyInteractPrompt = formatTemplate(t.hud.interactSupplyDrop, { sec: Math.round(SUPPLY_HOLD_DURATION_SEC) });
+      } else if (ev.type === 'ambush') {
+        nearbyInteractPrompt = t.hud.interactAmbush;
+      } else if (ev.type === 'survivor_rescue') {
+        nearbyInteractPrompt = t.hud.interactRescue;
+      } else if (ev.type === 'equipment_warehouse') {
+        const wh = this.warehouseStates.get(ev.id);
+        const opened = wh ? wh.caches.filter((c) => c.opened).length : 0;
+        const total = wh ? wh.caches.length : 3;
+        nearbyInteractPrompt = formatTemplate(t.hud.interactWarehouse, { opened, total });
+      } else {
+        const evTitle = t.catalog.eventTitles[ev.type] ?? ev.title;
+        nearbyInteractPrompt = formatTemplate(t.hud.securePrompt, { title: evTitle });
+      }
     }
 
     const hud: HudSnapshot = {
@@ -1753,11 +2413,11 @@ export class PhaserGameScene extends Phaser.Scene {
       compassLabel: boss ? t.hud.boss : t.hud.objective,
       compassDistancePx,
       nearbyInteractPrompt,
-      activeEventText: null,
+      activeEventText: this.formatActiveEventHudText(lang),
       minimap: {
         playerX: this.playerSprite.x,
         playerY: this.playerSprite.y,
-        playerRotation: this.playerSprite.rotation,
+        playerRotation: this.playerAimAngle,
         objectiveX: objX,
         objectiveY: objY,
         enemies: this.enemies
