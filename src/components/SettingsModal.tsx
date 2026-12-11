@@ -1,7 +1,8 @@
-import { RotateCcw, X } from 'lucide-react';
-import { useState } from 'react';
+import { Languages, RotateCcw, Sparkles, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { SUPPORTED_LANGUAGES, detectDeviceLanguage, getTranslations } from '../i18n';
 import { getDefaultSettings } from '../systems/persistence';
-import { GameSettings, MobileControlMode, SaveData, TargetPriority } from '../types/game';
+import { GameSettings, LanguageCode, MobileControlMode, SaveData, TargetPriority } from '../types/game';
 
 interface SettingsModalProps {
   save: SaveData;
@@ -21,6 +22,10 @@ export function SettingsModal({
   const [settings, setSettings] = useState<GameSettings>(save.settings);
   const [callsign, setCallsign] = useState(save.callsign);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [draggingTarget, setDraggingTarget] = useState<'joystick' | 'fire' | null>(null);
+  const previewPadRef = useRef<HTMLDivElement | null>(null);
+
+  const t = getTranslations(settings.language);
 
   const patch = (partial: Partial<GameSettings>) => {
     const next = { ...settings, ...partial };
@@ -28,13 +33,29 @@ export function SettingsModal({
     onUpdateSettings(next);
   };
 
-  const patchLayout = (partial: Partial<GameSettings['mobileLayout']>) => {
-    const next = {
+  const patchLayout = (partial: Partial<GameSettings['mobileLayout']>, autoCustom = false) => {
+    const next: GameSettings = {
       ...settings,
+      mobileMode: autoCustom && settings.mobileMode === 'joystick' ? 'custom' : settings.mobileMode,
       mobileLayout: { ...settings.mobileLayout, ...partial },
     };
     setSettings(next);
     onUpdateSettings(next);
+  };
+
+  const handlePadDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingTarget || !previewPadRef.current) return;
+    const rect = previewPadRef.current.getBoundingClientRect();
+    const xPct = Math.round(Math.max(8, Math.min(92, ((e.clientX - rect.left) / rect.width) * 100)));
+    const yPct = Math.round(Math.max(18, Math.min(86, ((e.clientY - rect.top) / rect.height) * 100)));
+    const writesJoy =
+      (draggingTarget === 'joystick' && !settings.mobileLayout.swapped) ||
+      (draggingTarget === 'fire' && settings.mobileLayout.swapped);
+    if (writesJoy) {
+      patchLayout({ joystickX: xPct, joystickY: yPct }, true);
+    } else {
+      patchLayout({ fireX: xPct, fireY: yPct }, true);
+    }
   };
 
   const handleExport = () => {
@@ -48,76 +69,112 @@ export function SettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3 sm:p-6">
-      <div className="w-full max-w-4xl max-h-[90vh] bg-[#14191F] border border-stone-700 rounded-md flex flex-col overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-stone-800 flex items-center justify-between">
-          <h2 className="font-display text-2xl font-bold tracking-wide text-stone-100">SYSTEM & CONTROL SETTINGS</h2>
+    <div dir={t.meta.dir} className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-2 sm:p-6 safe-area-overlay">
+      <div className="w-full max-w-4xl max-h-[92dvh] bg-[#14191F] border border-stone-700 rounded-md flex flex-col overflow-hidden">
+        <div className="px-4 sm:px-5 py-3 border-b border-stone-800 flex items-center justify-between shrink-0">
+          <h2 className="font-display text-lg sm:text-2xl font-bold tracking-wide text-stone-100">{t.settings.title}</h2>
           <button
             type="button"
             onClick={onClose}
             className="p-2 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 cursor-pointer"
-            aria-label="Close Settings"
+            aria-label={t.common.close}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto tactical-scroll p-5 space-y-6 text-xs">
-          {/* Targeting & Desktop */}
+        <div className="flex-1 overflow-y-auto tactical-scroll p-4 sm:p-5 space-y-5 text-xs">
+          {/* Language & RTL/LTR Selection */}
           <section className="bg-[#0B0E11] border border-stone-800 rounded p-4 space-y-3">
-            <h3 className="text-sm font-bold text-stone-100">Combat & Auto-Targeting</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {(
-                [
-                  { id: 'nearest', label: 'Nearest Enemy', desc: 'Locks onto the closest visible target' },
-                  { id: 'strongest', label: 'Strongest Enemy', desc: 'Prioritizes Bosses and high-HP threats' },
-                  { id: 'highest_threat', label: 'Highest Threat', desc: 'Targets highest incoming DPS danger' },
-                ] as Array<{ id: TargetPriority; label: string; desc: string }>
-              ).map((opt) => (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-stone-100 flex items-center gap-2">
+                  <Languages className="w-4 h-4 text-amber-400" />
+                  <span>{t.settings.languageTitle}</span>
+                </h3>
+                <p className="text-[11px] text-stone-400 mt-0.5">{t.settings.languageDesc}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => patch({ language: detectDeviceLanguage() })}
+                className="px-2.5 py-1.5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                <span>{t.settings.autoDetected}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+              {SUPPORTED_LANGUAGES.map((lang) => (
                 <button
-                  key={opt.id}
+                  key={lang.code}
                   type="button"
-                  onClick={() => patch({ targetPriority: opt.id })}
-                  className={`text-left p-3 rounded border cursor-pointer ${
-                    settings.targetPriority === opt.id
-                      ? 'bg-amber-950/50 border-amber-500 text-stone-100'
-                      : 'bg-[#14191F] border-stone-800 text-stone-300'
+                  onClick={() => patch({ language: lang.code as LanguageCode })}
+                  className={`px-3 py-2 rounded border text-center font-semibold cursor-pointer ${
+                    settings.language === lang.code
+                      ? 'bg-amber-600 text-stone-950 border-amber-500'
+                      : 'bg-[#14191F] border-stone-800 text-stone-200 hover:border-stone-600'
                   }`}
                 >
-                  <div className="font-bold">{opt.label}</div>
-                  <div className="text-[11px] text-stone-400 mt-0.5">{opt.desc}</div>
+                  <div>{lang.nativeName}</div>
+                  <div className="text-[10px] opacity-75 uppercase font-mono-num">{lang.dir}</div>
                 </button>
               ))}
             </div>
           </section>
 
-          {/* Mobile Controls & Layout Customizer */}
+          {/* Targeting & Desktop */}
+          <section className="bg-[#0B0E11] border border-stone-800 rounded p-4 space-y-3">
+            <h3 className="text-sm font-bold text-stone-100">{t.settings.targetingTitle}</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(['nearest', 'strongest', 'highest_threat'] as TargetPriority[]).map((id) => {
+                const opt = t.enums.priorities[id];
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => patch({ targetPriority: id })}
+                    className={`text-start p-3 rounded border cursor-pointer ${
+                      settings.targetPriority === id
+                        ? 'bg-amber-950/50 border-amber-500 text-stone-100'
+                        : 'bg-[#14191F] border-stone-800 text-stone-300'
+                    }`}
+                  >
+                    <div className="font-bold">{opt.label}</div>
+                    <div className="text-[11px] text-stone-400 mt-0.5">{opt.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Mobile Controls & 2D Customizer */}
           <section className="bg-[#0B0E11] border border-stone-800 rounded p-4 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-stone-100">Mobile & Touch Control Modes</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-stone-100">{t.settings.mobileTitle}</h3>
               <button
                 type="button"
                 onClick={() => patchLayout(getDefaultSettings().mobileLayout)}
                 className="px-2.5 py-1 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 flex items-center gap-1 cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>Restore Default Layout</span>
+                <span>{t.settings.restoreLayout}</span>
               </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {(
                 [
-                  { id: 'joystick', label: 'Mode A: Virtual Joystick', desc: 'Left joystick + right Fire button' },
-                  { id: 'custom', label: 'Mode B: Custom Layout', desc: 'Customize position, size, opacity & swap' },
-                  { id: 'touch_to_move', label: 'Mode C: Touch-to-Move', desc: 'Invisible drag anywhere + simultaneous Fire' },
+                  { id: 'joystick', label: t.settings.modeA, desc: t.settings.modeADesc },
+                  { id: 'custom', label: t.settings.modeB, desc: t.settings.modeBDesc },
+                  { id: 'touch_to_move', label: t.settings.modeC, desc: t.settings.modeCDesc },
                 ] as Array<{ id: MobileControlMode; label: string; desc: string }>
               ).map((m) => (
                 <button
                   key={m.id}
                   type="button"
                   onClick={() => patch({ mobileMode: m.id })}
-                  className={`text-left p-3 rounded border cursor-pointer ${
+                  className={`text-start p-3 rounded border cursor-pointer ${
                     settings.mobileMode === m.id
                       ? 'bg-amber-950/50 border-amber-500 text-stone-100'
                       : 'bg-[#14191F] border-stone-800 text-stone-300'
@@ -129,10 +186,61 @@ export function SettingsModal({
               ))}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2 border-t border-stone-800">
+            {/* Interactive 2D Drag-and-Drop Landscape Layout Pad */}
+            <div className="space-y-2 pt-2 border-t border-stone-800">
+              <div className="text-[11px] text-stone-300">{t.settings.dragPadHint}</div>
+              <div
+                ref={previewPadRef}
+                dir="ltr"
+                onPointerMove={handlePadDragMove}
+                onPointerUp={() => setDraggingTarget(null)}
+                onPointerCancel={() => setDraggingTarget(null)}
+                onPointerLeave={() => setDraggingTarget(null)}
+                className="relative w-full h-36 bg-[#14191F] border border-stone-700 rounded overflow-hidden select-none touch-none"
+              >
+                <div className="absolute inset-0 opacity-20 bg-[radial-gradient(#6B7A58_1px,transparent_1px)] [background-size:16px_16px]" />
+                {/* Draggable Joystick Marker */}
+                <div
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setDraggingTarget('joystick');
+                  }}
+                  style={{
+                    left: `${settings.mobileLayout.swapped ? settings.mobileLayout.fireX : settings.mobileLayout.joystickX}%`,
+                    top: `${settings.mobileLayout.swapped ? settings.mobileLayout.fireY : settings.mobileLayout.joystickY}%`,
+                    transform: `translate(-50%, -50%) scale(${Math.max(0.75, Math.min(1.15, settings.mobileLayout.scale))})`,
+                    opacity: settings.mobileLayout.opacity,
+                  }}
+                  className="absolute w-12 h-12 rounded-full border-2 border-stone-300 bg-stone-900/80 text-stone-100 font-bold flex items-center justify-center cursor-grab active:cursor-grabbing"
+                >
+                  J
+                </div>
+
+                {/* Draggable Fire Marker */}
+                <div
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setDraggingTarget('fire');
+                  }}
+                  style={{
+                    left: `${settings.mobileLayout.swapped ? settings.mobileLayout.joystickX : settings.mobileLayout.fireX}%`,
+                    top: `${settings.mobileLayout.swapped ? settings.mobileLayout.joystickY : settings.mobileLayout.fireY}%`,
+                    transform: `translate(-50%, -50%) scale(${Math.max(0.75, Math.min(1.15, settings.mobileLayout.scale))})`,
+                    opacity: settings.mobileLayout.opacity,
+                  }}
+                  className="absolute w-10 h-10 rounded-full border-2 border-amber-400 bg-amber-600/85 text-stone-950 font-bold flex items-center justify-center cursor-grab active:cursor-grabbing"
+                >
+                  F
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-stone-800">
               <label className="space-y-1">
                 <div className="flex justify-between text-stone-300">
-                  <span>Control Scale</span>
+                  <span>{t.settings.scale}</span>
                   <span className="font-mono-num">{Math.round(settings.mobileLayout.scale * 100)}%</span>
                 </div>
                 <input
@@ -147,7 +255,7 @@ export function SettingsModal({
               </label>
               <label className="space-y-1">
                 <div className="flex justify-between text-stone-300">
-                  <span>Control Opacity</span>
+                  <span>{t.settings.opacity}</span>
                   <span className="font-mono-num">{Math.round(settings.mobileLayout.opacity * 100)}%</span>
                 </div>
                 <input
@@ -162,7 +270,7 @@ export function SettingsModal({
               </label>
               <label className="space-y-1">
                 <div className="flex justify-between text-stone-300">
-                  <span>Touch Sensitivity</span>
+                  <span>{t.settings.sensitivity}</span>
                   <span className="font-mono-num">{settings.mobileLayout.sensitivity.toFixed(2)}x</span>
                 </div>
                 <input
@@ -175,72 +283,108 @@ export function SettingsModal({
                   className="w-full accent-amber-500"
                 />
               </label>
-              <label className="space-y-1">
-                <div className="flex justify-between text-stone-300">
-                  <span>Joystick Horizontal (%)</span>
-                  <span className="font-mono-num">{settings.mobileLayout.joystickX}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={8}
-                  max={45}
-                  step={1}
-                  value={settings.mobileLayout.joystickX}
-                  onChange={(e) => patchLayout({ joystickX: Number(e.target.value) })}
-                  className="w-full accent-amber-500"
-                />
-              </label>
-              <label className="space-y-1">
-                <div className="flex justify-between text-stone-300">
-                  <span>Fire Button Horizontal (%)</span>
-                  <span className="font-mono-num">{settings.mobileLayout.fireX}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={55}
-                  max={92}
-                  step={1}
-                  value={settings.mobileLayout.fireX}
-                  onChange={(e) => patchLayout({ fireX: Number(e.target.value) })}
-                  className="w-full accent-amber-500"
-                />
-              </label>
               <div className="flex items-end">
                 <button
                   type="button"
                   onClick={() => patchLayout({ swapped: !settings.mobileLayout.swapped })}
-                  className={`w-full py-2 rounded border font-semibold cursor-pointer ${
+                  className={`w-full py-2 px-2 rounded border font-semibold cursor-pointer ${
                     settings.mobileLayout.swapped
                       ? 'bg-amber-600 text-stone-950 border-amber-500'
                       : 'bg-stone-900 text-stone-200 border-stone-700'
                   }`}
                 >
-                  {settings.mobileLayout.swapped ? 'Positions Swapped (Left Fire)' : 'Swap Joystick & Fire Button'}
+                  {settings.mobileLayout.swapped ? t.settings.swappedBtn : t.settings.swapBtn}
                 </button>
               </div>
+              <label className="space-y-1">
+                <div className="flex justify-between text-stone-300">
+                  <span>{t.settings.joyX}</span>
+                  <span className="font-mono-num">{settings.mobileLayout.joystickX}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={8}
+                  max={92}
+                  step={1}
+                  value={settings.mobileLayout.joystickX}
+                  onChange={(e) => patchLayout({ joystickX: Number(e.target.value) }, true)}
+                  className="w-full accent-amber-500"
+                />
+              </label>
+              <label className="space-y-1">
+                <div className="flex justify-between text-stone-300">
+                  <span>{t.settings.joyY}</span>
+                  <span className="font-mono-num">{settings.mobileLayout.joystickY}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={18}
+                  max={86}
+                  step={1}
+                  value={settings.mobileLayout.joystickY}
+                  onChange={(e) => patchLayout({ joystickY: Number(e.target.value) }, true)}
+                  className="w-full accent-amber-500"
+                />
+              </label>
+              <label className="space-y-1">
+                <div className="flex justify-between text-stone-300">
+                  <span>{t.settings.fireX}</span>
+                  <span className="font-mono-num">{settings.mobileLayout.fireX}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={8}
+                  max={92}
+                  step={1}
+                  value={settings.mobileLayout.fireX}
+                  onChange={(e) => patchLayout({ fireX: Number(e.target.value) }, true)}
+                  className="w-full accent-amber-500"
+                />
+              </label>
+              <label className="space-y-1">
+                <div className="flex justify-between text-stone-300">
+                  <span>{t.settings.fireY}</span>
+                  <span className="font-mono-num">{settings.mobileLayout.fireY}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={18}
+                  max={86}
+                  step={1}
+                  value={settings.mobileLayout.fireY}
+                  onChange={(e) => patchLayout({ fireY: Number(e.target.value) }, true)}
+                  className="w-full accent-amber-500"
+                />
+              </label>
             </div>
           </section>
 
           {/* Graphics & Audio */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <section className="bg-[#0B0E11] border border-stone-800 rounded p-4 space-y-3">
-              <h3 className="text-sm font-bold text-stone-100">Graphics & Camera</h3>
+              <h3 className="text-sm font-bold text-stone-100">{t.settings.graphicsTitle}</h3>
               <div className="flex items-center gap-2">
-                {(['low', 'medium', 'high'] as const).map((q) => (
+                {(
+                  [
+                    { id: 'low', label: t.settings.qualityLow },
+                    { id: 'medium', label: t.settings.qualityMedium },
+                    { id: 'high', label: t.settings.qualityHigh },
+                  ] as const
+                ).map((q) => (
                   <button
-                    key={q}
+                    key={q.id}
                     type="button"
-                    onClick={() => patch({ graphicsQuality: q })}
-                    className={`px-3 py-1.5 rounded capitalize font-semibold cursor-pointer ${
-                      settings.graphicsQuality === q ? 'bg-amber-600 text-stone-950' : 'bg-stone-900 text-stone-300'
+                    onClick={() => patch({ graphicsQuality: q.id })}
+                    className={`px-3 py-1.5 rounded font-semibold cursor-pointer ${
+                      settings.graphicsQuality === q.id ? 'bg-amber-600 text-stone-950' : 'bg-stone-900 text-stone-300'
                     }`}
                   >
-                    {q}
+                    {q.label}
                   </button>
                 ))}
               </div>
               <label className="flex items-center justify-between text-stone-300">
-                <span>Weather & Atmospheric Effects</span>
+                <span>{t.settings.weatherToggle}</span>
                 <input
                   type="checkbox"
                   checked={settings.weatherEffectsEnabled}
@@ -250,8 +394,10 @@ export function SettingsModal({
               </label>
               <label className="block space-y-1">
                 <div className="flex justify-between text-stone-300">
-                  <span>Camera Zoom</span>
-                  <span className="font-mono-num">{settings.cameraZoom.toFixed(2)}x</span>
+                  <span>{t.settings.cameraZoom}</span>
+                  <span className="font-mono-num" dir="ltr">
+                    {settings.cameraZoom.toFixed(2)}x
+                  </span>
                 </div>
                 <input
                   type="range"
@@ -267,7 +413,7 @@ export function SettingsModal({
 
             <section className="bg-[#0B0E11] border border-stone-800 rounded p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-stone-100">Audio Channels</h3>
+                <h3 className="text-sm font-bold text-stone-100">{t.settings.audioTitle}</h3>
                 <button
                   type="button"
                   onClick={() => patch({ muted: !settings.muted })}
@@ -275,15 +421,15 @@ export function SettingsModal({
                     settings.muted ? 'bg-red-700 text-white' : 'bg-stone-800 text-stone-200'
                   }`}
                 >
-                  {settings.muted ? 'Muted' : 'Sound Active'}
+                  {settings.muted ? t.settings.muted : t.settings.soundActive}
                 </button>
               </div>
               {(
                 [
-                  { key: 'weaponVolume', label: 'Weapon Sound Effects' },
-                  { key: 'environmentVolume', label: 'Explosions & Environment' },
-                  { key: 'uiVolume', label: 'Interface & Loot Chimes' },
-                  { key: 'musicVolume', label: 'Ambient Music' },
+                  { key: 'weaponVolume', label: t.settings.volWeapons },
+                  { key: 'environmentVolume', label: t.settings.volEnv },
+                  { key: 'uiVolume', label: t.settings.volUi },
+                  { key: 'musicVolume', label: t.settings.volMusic },
                 ] as const
               ).map((ch) => (
                 <label key={ch.key} className="block space-y-1">
@@ -314,24 +460,24 @@ export function SettingsModal({
                 value={callsign}
                 onChange={(e) => setCallsign(e.target.value)}
                 className="bg-[#14191F] border border-stone-700 rounded px-3 py-1.5 text-stone-100"
-                aria-label="Operator Callsign"
+                aria-label={t.settings.saveCallsign}
               />
               <button
                 type="button"
                 onClick={() => onUpdateCallsign(callsign.trim() || 'Vanguard-01')}
                 className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-stone-950 font-bold cursor-pointer"
               >
-                Save Callsign
+                {t.settings.saveCallsign}
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleExport}
                 className="px-3 py-1.5 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 cursor-pointer"
               >
-                Export Backup JSON
+                {t.settings.exportJson}
               </button>
               {!confirmReset ? (
                 <button
@@ -339,7 +485,7 @@ export function SettingsModal({
                   onClick={() => setConfirmReset(true)}
                   className="px-3 py-1.5 rounded bg-red-950/70 hover:bg-red-900 border border-red-800 text-red-200 cursor-pointer"
                 >
-                  Reset Save
+                  {t.settings.resetSave}
                 </button>
               ) : (
                 <button
@@ -350,7 +496,7 @@ export function SettingsModal({
                   }}
                   className="px-3 py-1.5 rounded bg-red-600 text-white font-bold cursor-pointer"
                 >
-                  Confirm Wipe Save
+                  {t.settings.confirmReset}
                 </button>
               )}
             </div>

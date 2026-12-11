@@ -173,6 +173,7 @@ export interface RuinData {
   y: number;
   ruinType: KeyType;
   name: string;
+  nameIndex?: number;
   opened: boolean;
   discovered: boolean;
 }
@@ -203,7 +204,10 @@ export interface MobileLayoutConfig {
   swapped: boolean;
 }
 
+export type LanguageCode = 'en' | 'fa' | 'ar' | 'tr' | 'es' | 'ru';
+
 export interface GameSettings {
+  language: LanguageCode;
   targetPriority: TargetPriority;
   mobileMode: MobileControlMode;
   mobileLayout: MobileLayoutConfig;

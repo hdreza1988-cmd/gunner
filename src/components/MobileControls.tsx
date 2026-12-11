@@ -1,5 +1,6 @@
 import { Crosshair } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { getTranslations } from '../i18n';
 import { GameSettings } from '../types/game';
 
 interface MobileControlsProps {
@@ -18,30 +19,69 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
   const joyOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const firePointerIdRef = useRef<number | null>(null);
 
+  const t = getTranslations(settings.language);
+  const layout = settings.mobileLayout;
+  const mode = settings.mobileMode;
+
   useEffect(() => {
     const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     setIsTouchDevice(hasTouch);
   }, []);
 
-  const layout = settings.mobileLayout;
-  const mode = settings.mobileMode;
+  // Reset active pointers cleanly when mode changes, window blurs, or component unmounts
+  useEffect(() => {
+    const clearInputs = () => {
+      movePointerIdRef.current = null;
+      firePointerIdRef.current = null;
+      setJoyKnob({ dx: 0, dy: 0 });
+      setTouchMoveOrigin(null);
+      setTouchMoveKnob({ dx: 0, dy: 0 });
+      onMoveVector(0, 0);
+      onFireHeld(false);
+    };
 
-  // Show touch controls on touch devices OR when user picks Touch-to-Move / Custom mode to test
+    window.addEventListener('blur', clearInputs);
+    document.addEventListener('visibilitychange', clearInputs);
+    return () => {
+      window.removeEventListener('blur', clearInputs);
+      document.removeEventListener('visibilitychange', clearInputs);
+      clearInputs();
+    };
+  }, [mode, onMoveVector, onFireHeld]);
+
+  // Show controls on touch devices, or whenever Custom / Touch-to-Move mode is selected
   const showControls = isTouchDevice || mode === 'touch_to_move' || mode === 'custom';
   if (!showControls) return null;
 
-  const joyPos = layout.swapped
-    ? { left: `${layout.fireX}%`, top: `${layout.fireY}%` }
-    : { left: `${layout.joystickX}%`, top: `${layout.joystickY}%` };
-  const firePos = layout.swapped
-    ? { left: `${layout.joystickX}%`, top: `${layout.joystickY}%` }
-    : { left: `${layout.fireX}%`, top: `${layout.fireY}%` };
+  // Mode A uses standard fixed Left Joystick + Right Fire defaults; Mode B applies custom offsets/scale/opacity/swap
+  const effScale = mode === 'custom' ? layout.scale : 1;
+  const effOpacity = mode === 'custom' ? layout.opacity : 0.78;
+  const effSwapped = mode === 'custom' ? layout.swapped : false;
+  const baseJoyX = mode === 'custom' ? layout.joystickX : 16;
+  const baseJoyY = mode === 'custom' ? layout.joystickY : 74;
+  const baseFireX = mode === 'custom' ? layout.fireX : 84;
+  const baseFireY = mode === 'custom' ? layout.fireY : 74;
 
-  const maxRadius = 46 * layout.scale;
+  const rawJoyX = effSwapped ? baseFireX : baseJoyX;
+  const rawJoyY = effSwapped ? baseFireY : baseJoyY;
+  const rawFireX = effSwapped ? baseJoyX : baseFireX;
+  const rawFireY = effSwapped ? baseJoyY : baseFireY;
+
+  const joyHalfPad = Math.ceil(58 * effScale);
+  const fireHalfPad = Math.ceil(44 * effScale);
+  const joyPos = {
+    left: `clamp(calc(var(--safe-left) + ${joyHalfPad}px), ${rawJoyX}%, calc(100% - var(--safe-right) - ${joyHalfPad}px))`,
+    top: `clamp(calc(var(--safe-top) + ${joyHalfPad}px), ${rawJoyY}%, calc(100% - var(--safe-bottom) - ${joyHalfPad}px))`,
+  };
+  const firePos = {
+    left: `clamp(calc(var(--safe-left) + ${fireHalfPad}px), ${rawFireX}%, calc(100% - var(--safe-right) - ${fireHalfPad}px))`,
+    top: `clamp(calc(var(--safe-top) + ${fireHalfPad}px), ${rawFireY}%, calc(100% - var(--safe-bottom) - ${fireHalfPad}px))`,
+  };
+
+  const maxRadius = 46 * effScale;
 
   const handleTouchAreaDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (mode !== 'touch_to_move') return;
-    // Ignore if target is a button or fire control
     if ((e.target as HTMLElement).closest('button')) return;
     if (movePointerIdRef.current !== null) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -109,6 +149,7 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
 
   return (
     <div
+      dir="ltr"
       className="fixed inset-0 z-15 pointer-events-auto"
       onPointerDown={handleTouchAreaDown}
       onPointerMove={handleTouchAreaMove}
@@ -139,8 +180,8 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
           style={{
             left: joyPos.left,
             top: joyPos.top,
-            opacity: layout.opacity,
-            transform: `translate(-50%, -50%) scale(${layout.scale})`,
+            opacity: effOpacity,
+            transform: `translate(-50%, -50%) scale(${effScale})`,
           }}
           className="pointer-events-auto fixed w-28 h-28 rounded-full border-2 border-stone-500/60 bg-stone-950/55 flex items-center justify-center touch-none"
         >
@@ -173,14 +214,14 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
         style={{
           left: firePos.left,
           top: firePos.top,
-          opacity: layout.opacity,
-          transform: `translate(-50%, -50%) scale(${layout.scale})`,
+          opacity: effOpacity,
+          transform: `translate(-50%, -50%) scale(${effScale})`,
         }}
-        className="pointer-events-auto fixed w-20 h-20 rounded-full border-2 border-amber-500 bg-amber-600/80 active:bg-red-600/90 text-stone-950 flex flex-col items-center justify-center shadow-lg touch-none cursor-pointer"
-        aria-label="Fire Weapon"
+        className="pointer-events-auto fixed w-20 h-20 rounded-full border-2 border-amber-500 bg-amber-600/85 active:bg-red-600/90 text-stone-950 flex flex-col items-center justify-center shadow-lg touch-none cursor-pointer"
+        aria-label={t.hud.fireLabel}
       >
-        <Crosshair className="w-7 h-7" />
-        <span className="text-[10px] font-bold tracking-wider">FIRE</span>
+        <Crosshair className="w-6 h-6" />
+        <span className="text-[10px] font-bold tracking-wider">{t.hud.fireLabel}</span>
       </button>
     </div>
   );

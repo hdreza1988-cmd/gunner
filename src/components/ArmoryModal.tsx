@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { ABILITIES_CATALOG, CHARACTER_UPGRADE_CONFIG, getCharacterUpgradeCost } from '../data/abilities';
 import { EQUIPMENT_SETS, RARITY_COLORS, previewFusionResult } from '../data/equipment';
 import { WEAPONS_CATALOG, WEAPON_UPGRADE_LABELS, getWeaponUpgradeCost } from '../data/weapons';
+import { getTranslations } from '../i18n';
 import { compareEquipmentReplace, computePlayerStats, getEffectiveWeaponStats } from '../systems/statCalculator';
 import {
   AbilityId,
@@ -31,6 +32,13 @@ interface ArmoryModalProps {
 
 const SLOTS: EquipmentSlot[] = ['helmet', 'vest', 'pants', 'gloves', 'boots'];
 
+function tierToIdx(tier: number): number {
+  if (tier <= 2) return 0;
+  if (tier === 3) return 1;
+  if (tier === 4) return 2;
+  return 3;
+}
+
 export function ArmoryModal({
   save,
   onClose,
@@ -52,6 +60,12 @@ export function ArmoryModal({
   const [compareCandidate, setCompareCandidate] = useState<EquipmentItem | null>(null);
   const [fusionIds, setFusionIds] = useState<string[]>([]);
 
+  const t = getTranslations(save.settings.language);
+  const getEquipName = (item: EquipmentItem) => t.catalog.equipment[item.templateId]?.name ?? item.name;
+  const getSetName = (setId: keyof typeof EQUIPMENT_SETS) => t.catalog.sets[setId]?.name ?? EQUIPMENT_SETS[setId].name;
+  const getSetTierLabel = (setId: keyof typeof EQUIPMENT_SETS, tier: number) =>
+    t.catalog.sets[setId]?.tiers[tierToIdx(tier)] ?? '';
+
   const stats = computePlayerStats(save);
   const equippedSetIds = useMemo(() => new Set(Object.values(save.equippedSlots).filter(Boolean) as string[]), [save.equippedSlots]);
   const itemById = useMemo(() => new Map(save.inventory.map((i) => [i.instanceId, i])), [save.inventory]);
@@ -60,13 +74,31 @@ export function ArmoryModal({
     return save.inventory
       .filter((it) => (slotFilter === 'all' ? true : it.slot === slotFilter))
       .filter((it) => (rarityFilter === 'all' ? true : it.rarity === rarityFilter))
-      .sort((a, b) => (sortBy === 'power' ? b.powerRating - a.powerRating : a.name.localeCompare(b.name)));
-  }, [save.inventory, slotFilter, rarityFilter, sortBy]);
+      .sort((a, b) => (sortBy === 'power' ? b.powerRating - a.powerRating : getEquipName(a).localeCompare(getEquipName(b))));
+  }, [save.inventory, slotFilter, rarityFilter, sortBy, save.settings.language]);
 
   const comparison = useMemo(() => {
     if (!compareCandidate) return null;
     return compareEquipmentReplace(save, compareCandidate);
   }, [save, compareCandidate]);
+
+  const localizedComparisonSets = useMemo(() => {
+    if (!comparison) return { lost: [] as string[], gained: [] as string[] };
+    const toEffectKeys = (sList: typeof comparison.currentStats.activeSets) =>
+      new Map(
+        sList.flatMap((s) =>
+          s.unlockedTiers.map((tier) => [
+            `${s.setId}_${tier}`,
+            `${getSetName(s.setId)}: ${getSetTierLabel(s.setId, tier)}`,
+          ])
+        )
+      );
+    const cur = toEffectKeys(comparison.currentStats.activeSets);
+    const nxt = toEffectKeys(comparison.previewStats.activeSets);
+    const lost = [...cur.entries()].filter(([k]) => !nxt.has(k)).map(([, v]) => v);
+    const gained = [...nxt.entries()].filter(([k]) => !cur.has(k)).map(([, v]) => v);
+    return { lost, gained };
+  }, [comparison, save.settings.language]);
 
   const fusionCandidates = useMemo(() => {
     return save.inventory.filter((it) => !equippedSetIds.has(it.instanceId) && !it.locked);
@@ -92,7 +124,7 @@ export function ArmoryModal({
     if (val === 0) return <span className="text-stone-500 font-mono-num">0{unit}</span>;
     const good = invert ? val < 0 : val > 0;
     return (
-      <span className={`font-mono-num font-semibold ${good ? 'text-emerald-400' : 'text-red-400'}`}>
+      <span className={`font-mono-num font-semibold ${good ? 'text-emerald-400' : 'text-red-400'}`} dir="ltr">
         {val > 0 ? `+${val}` : val}
         {unit}
       </span>
@@ -100,53 +132,59 @@ export function ArmoryModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3 sm:p-6">
-      <div className="w-full max-w-6xl h-[90vh] bg-[#14191F] border border-stone-700 rounded-md flex flex-col overflow-hidden">
+    <div dir={t.meta.dir} className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-2 sm:p-6 safe-area-overlay">
+      <div className="w-full max-w-6xl h-[92dvh] bg-[#14191F] border border-stone-700 rounded-md flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-stone-800 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <h2 className="font-display text-2xl font-bold tracking-wide text-stone-100">ARMORY & LOADOUT</h2>
-            <div className="hidden sm:flex items-center gap-3 text-xs text-stone-300 font-mono-num">
-              <span>POWER {stats.totalPower}</span>
+        <div className="px-4 sm:px-5 py-3 border-b border-stone-800 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-4 min-w-0">
+            <h2 className="font-display text-lg sm:text-2xl font-bold tracking-wide text-stone-100 truncate">{t.armory.title}</h2>
+            <div className="hidden sm:flex items-center gap-3 text-xs text-stone-300 font-mono-num shrink-0">
+              <span>
+                {t.common.power} {stats.totalPower}
+              </span>
               <span className="text-stone-600">·</span>
-              <span className="text-amber-400">{save.coins.toLocaleString()} COINS</span>
+              <span className="text-amber-400">
+                {save.coins.toLocaleString()} {t.common.coins}
+              </span>
               <span className="text-stone-600">·</span>
-              <span className="text-sky-400">{save.craftingMaterials} MATERIALS</span>
+              <span className="text-sky-400">
+                {save.craftingMaterials} {t.common.materials}
+              </span>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 cursor-pointer"
-            aria-label="Close Armory"
+            className="p-2 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 cursor-pointer shrink-0"
+            aria-label={t.common.close}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-5 py-2.5 bg-[#0B0E11] border-b border-stone-800 flex items-center gap-2 overflow-x-auto">
+        <div className="px-4 sm:px-5 py-2 bg-[#0B0E11] border-b border-stone-800 flex items-center gap-2 overflow-x-auto shrink-0">
           {[
-            { id: 'gear', label: 'Equipment & Sets' },
-            { id: 'fusion', label: 'Equipment Fusion' },
-            { id: 'weapons', label: 'Weapons & Upgrades' },
-            { id: 'soldier', label: 'Soldier & Abilities' },
-          ].map((t) => (
+            { id: 'gear', label: t.armory.tabGear },
+            { id: 'fusion', label: t.armory.tabFusion },
+            { id: 'weapons', label: t.armory.tabWeapons },
+            { id: 'soldier', label: t.armory.tabSoldier },
+          ].map((tb) => (
             <button
-              key={t.id}
+              key={tb.id}
               type="button"
-              onClick={() => setTab(t.id as typeof tab)}
-              className={`px-4 py-1.5 rounded text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                tab === t.id ? 'bg-amber-600 text-stone-950' : 'bg-stone-900 text-stone-300 hover:bg-stone-800'
+              onClick={() => setTab(tb.id as typeof tab)}
+              className={`px-3.5 py-1.5 rounded text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                tab === tb.id ? 'bg-amber-600 text-stone-950' : 'bg-stone-900 text-stone-300 hover:bg-stone-800'
               }`}
             >
-              {t.label}
+              {tb.label}
             </button>
           ))}
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto tactical-scroll p-5">
+        <div className="flex-1 overflow-y-auto tactical-scroll p-4 sm:p-5">
           {tab === 'gear' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* Left: Equipped 5 Slots + Effective Stats + Active Sets */}
@@ -162,7 +200,7 @@ export function ArmoryModal({
                     <div>
                       <div className="text-sm font-semibold text-stone-100">{save.callsign}</div>
                       <div className="text-xs text-stone-400 font-mono-num">
-                        Total Power {stats.totalPower} · Equip {stats.equipmentPower}
+                        {t.armory.totalPower} {stats.totalPower} · {t.armory.equipPower} {stats.equipmentPower}
                       </div>
                     </div>
                   </div>
@@ -173,18 +211,18 @@ export function ArmoryModal({
                       const eqId = save.equippedSlots[slot];
                       const item = eqId ? itemById.get(eqId) : undefined;
                       return (
-                        <div key={slot} className="flex items-center justify-between bg-[#14191F] border border-stone-800 rounded px-3 py-2 text-xs">
-                          <div>
-                            <span className="uppercase text-[10px] text-stone-400 tracking-wider mr-2">{slot}</span>
+                        <div key={slot} className="flex items-center justify-between bg-[#14191F] border border-stone-800 rounded px-3 py-2 text-xs gap-2">
+                          <div className="min-w-0 truncate">
+                            <span className="text-[10px] text-stone-400 tracking-wider me-2">{t.enums.slots[slot]}</span>
                             {item ? (
                               <span className="font-semibold" style={{ color: RARITY_COLORS[item.rarity] }}>
-                                {item.name}
+                                {getEquipName(item)}
                               </span>
                             ) : (
-                              <span className="text-stone-500">Empty Slot</span>
+                              <span className="text-stone-500">{t.armory.emptySlot}</span>
                             )}
                           </div>
-                          {item && <span className="font-mono-num text-stone-300">PWR {item.powerRating}</span>}
+                          {item && <span className="font-mono-num text-stone-300 shrink-0">{item.powerRating}</span>}
                         </div>
                       );
                     })}
@@ -193,28 +231,32 @@ export function ArmoryModal({
                   {/* Computed Character Stats */}
                   <div className="grid grid-cols-2 gap-2 pt-2 border-t border-stone-800 text-xs">
                     <div className="flex justify-between">
-                      <span className="text-stone-400">Max HP</span>
+                      <span className="text-stone-400">{t.armory.statHp}</span>
                       <span className="font-mono-num text-stone-100">{stats.maxHealth}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-stone-400">Armor</span>
+                      <span className="text-stone-400">{t.armory.statArmor}</span>
                       <span className="font-mono-num text-stone-100">{stats.armor}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-stone-400">Damage</span>
+                      <span className="text-stone-400">{t.armory.statDamage}</span>
                       <span className="font-mono-num text-stone-100">{stats.attackDamage}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-stone-400">Fire Rate</span>
-                      <span className="font-mono-num text-stone-100">{stats.fireRate}/s</span>
+                      <span className="text-stone-400">{t.armory.statFireRate}</span>
+                      <span className="font-mono-num text-stone-100">
+                        {stats.fireRate}/{t.common.secUnit}
+                      </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-stone-400">Speed</span>
+                      <span className="text-stone-400">{t.armory.statSpeed}</span>
                       <span className="font-mono-num text-stone-100">{stats.movementSpeed}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-stone-400">Reload</span>
-                      <span className="font-mono-num text-stone-100">{stats.reloadTime}s</span>
+                      <span className="text-stone-400">{t.armory.statReload}</span>
+                      <span className="font-mono-num text-stone-100">
+                        {stats.reloadTime} {t.common.secUnit}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -223,19 +265,19 @@ export function ArmoryModal({
                 <div className="bg-[#0B0E11] border border-stone-800 rounded p-4 space-y-2">
                   <div className="text-xs font-semibold text-stone-200 flex items-center gap-1.5">
                     <Shield className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Active Equipment Set Bonuses</span>
+                    <span>{t.armory.activeSets}</span>
                   </div>
                   {stats.activeSets.length === 0 ? (
-                    <p className="text-xs text-stone-500">Equip 2+ matching pieces from Assault, Recon, or Heavy sets to activate bonuses.</p>
+                    <p className="text-xs text-stone-500">{t.armory.noActiveSets}</p>
                   ) : (
                     stats.activeSets.map((s) => (
                       <div key={s.setId} className="text-xs space-y-1 pt-1 border-t border-stone-800/70">
                         <div className="font-semibold text-amber-400">
-                          {s.name} ({s.count}/5)
+                          {getSetName(s.setId)} ({s.count}/5)
                         </div>
-                        {s.activeEffects.map((ef, idx) => (
-                          <div key={idx} className="text-emerald-400 text-[11px]">
-                            • {ef}
+                        {s.unlockedTiers.map((tier) => (
+                          <div key={tier} className="text-emerald-400 text-[11px]">
+                            • {getSetTierLabel(s.setId, tier)}
                           </div>
                         ))}
                       </div>
@@ -253,10 +295,10 @@ export function ArmoryModal({
                     onChange={(e) => setSlotFilter(e.target.value as EquipmentSlot | 'all')}
                     className="bg-[#0B0E11] border border-stone-700 rounded px-2.5 py-1.5 text-xs text-stone-200"
                   >
-                    <option value="all">All Slots</option>
+                    <option value="all">{t.armory.allSlots}</option>
                     {SLOTS.map((s) => (
                       <option key={s} value={s}>
-                        {s.toUpperCase()}
+                        {t.enums.slots[s]}
                       </option>
                     ))}
                   </select>
@@ -265,10 +307,10 @@ export function ArmoryModal({
                     onChange={(e) => setRarityFilter(e.target.value as Rarity | 'all')}
                     className="bg-[#0B0E11] border border-stone-700 rounded px-2.5 py-1.5 text-xs text-stone-200"
                   >
-                    <option value="all">All Rarities</option>
+                    <option value="all">{t.armory.allRarities}</option>
                     {(['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic'] as Rarity[]).map((r) => (
                       <option key={r} value={r}>
-                        {r}
+                        {t.enums.rarities[r]}
                       </option>
                     ))}
                   </select>
@@ -277,18 +319,18 @@ export function ArmoryModal({
                     onClick={() => setSortBy(sortBy === 'power' ? 'rarity' : 'power')}
                     className="px-3 py-1.5 rounded bg-[#0B0E11] border border-stone-700 text-xs text-stone-300 cursor-pointer"
                   >
-                    Sort: {sortBy === 'power' ? 'Power Rating' : 'Name'}
+                    {sortBy === 'power' ? t.armory.sortPower : t.armory.sortName}
                   </button>
                 </div>
 
                 {/* Comparison Preview Banner if candidate selected */}
                 {compareCandidate && comparison && (
                   <div className="bg-[#0B0E11] border border-amber-500/80 rounded p-4 space-y-3">
-                    <div className="flex items-start justify-between">
+                    <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-xs text-amber-400 font-semibold">EQUIPMENT REPLACEMENT PREVIEW</div>
+                        <div className="text-xs text-amber-400 font-semibold">{t.armory.replacePreview}</div>
                         <div className="text-sm font-bold text-stone-100 mt-0.5">
-                          Equipping [{compareCandidate.rarity}] {compareCandidate.name} ({compareCandidate.slot})
+                          [{t.enums.rarities[compareCandidate.rarity]}] {getEquipName(compareCandidate)} ({t.enums.slots[compareCandidate.slot]})
                         </div>
                       </div>
                       <button
@@ -296,60 +338,64 @@ export function ArmoryModal({
                         onClick={() => setCompareCandidate(null)}
                         className="text-xs text-stone-400 hover:text-stone-200 cursor-pointer"
                       >
-                        Cancel
+                        {t.common.cancel}
                       </button>
                     </div>
 
                     <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 text-xs">
                       <div>
-                        <div className="text-stone-400">HP</div>
+                        <div className="text-stone-400">{t.armory.statHp}</div>
                         {renderDelta(comparison.deltas.maxHealth)}
                       </div>
                       <div>
-                        <div className="text-stone-400">Armor</div>
+                        <div className="text-stone-400">{t.armory.statArmor}</div>
                         {renderDelta(comparison.deltas.armor)}
                       </div>
                       <div>
-                        <div className="text-stone-400">Damage</div>
+                        <div className="text-stone-400">{t.armory.statDamage}</div>
                         {renderDelta(comparison.deltas.attackDamage)}
                       </div>
                       <div>
-                        <div className="text-stone-400">Speed</div>
+                        <div className="text-stone-400">{t.armory.statSpeed}</div>
                         {renderDelta(comparison.deltas.movementSpeed)}
                       </div>
                       <div>
-                        <div className="text-stone-400">Fire Rate</div>
-                        {renderDelta(comparison.deltas.fireRate, '/s')}
+                        <div className="text-stone-400">{t.armory.statFireRate}</div>
+                        {renderDelta(comparison.deltas.fireRate, `/${t.common.secUnit}`)}
                       </div>
                       <div>
-                        <div className="text-stone-400">Reload</div>
-                        {renderDelta(comparison.deltas.reloadTime, 's', true)}
+                        <div className="text-stone-400">{t.armory.statReload}</div>
+                        {renderDelta(comparison.deltas.reloadTime, t.common.secUnit, true)}
                       </div>
                       <div>
-                        <div className="text-stone-400">Accuracy</div>
+                        <div className="text-stone-400">{t.armory.statAccuracy}</div>
                         {renderDelta(comparison.deltas.accuracy, '%')}
                       </div>
                       <div>
-                        <div className="text-stone-400">Crit</div>
+                        <div className="text-stone-400">{t.armory.statCrit}</div>
                         {renderDelta(comparison.deltas.critChance, '%')}
                       </div>
                       <div>
-                        <div className="text-stone-400">Total Power</div>
+                        <div className="text-stone-400">{t.armory.totalPower}</div>
                         {renderDelta(comparison.deltas.totalPower)}
                       </div>
                     </div>
 
-                    {comparison.lostSetBonuses.length > 0 && (
+                    {localizedComparisonSets.lost.length > 0 && (
                       <div className="text-xs text-red-400 space-y-0.5">
-                        {comparison.lostSetBonuses.map((lost, i) => (
-                          <div key={i}>Warning — Disables: {lost}</div>
+                        {localizedComparisonSets.lost.map((lost, i) => (
+                          <div key={i}>
+                            {t.armory.warningDisables}: {lost}
+                          </div>
                         ))}
                       </div>
                     )}
-                    {comparison.gainedSetBonuses.length > 0 && (
+                    {localizedComparisonSets.gained.length > 0 && (
                       <div className="text-xs text-emerald-400 space-y-0.5">
-                        {comparison.gainedSetBonuses.map((gained, i) => (
-                          <div key={i}>Activates: {gained}</div>
+                        {localizedComparisonSets.gained.map((gained, i) => (
+                          <div key={i}>
+                            {t.armory.activates}: {gained}
+                          </div>
                         ))}
                       </div>
                     )}
@@ -360,7 +406,7 @@ export function ArmoryModal({
                         onClick={() => setCompareCandidate(null)}
                         className="px-3 py-1.5 rounded bg-stone-800 text-xs text-stone-200 cursor-pointer"
                       >
-                        Keep Current
+                        {t.armory.keepCurrent}
                       </button>
                       <button
                         type="button"
@@ -371,7 +417,7 @@ export function ArmoryModal({
                         className="px-4 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-stone-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" />
-                        <span>Confirm Equip</span>
+                        <span>{t.armory.confirmEquip}</span>
                       </button>
                     </div>
                   </div>
@@ -391,13 +437,14 @@ export function ArmoryModal({
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <div className="text-xs font-bold" style={{ color: RARITY_COLORS[item.rarity] }}>
-                              [{item.rarity}] {item.name}
+                              [{t.enums.rarities[item.rarity]}] {getEquipName(item)}
                             </div>
-                            <div className="text-[11px] text-stone-400 capitalize">
-                              {item.slot} · {EQUIPMENT_SETS[item.setId].name} · Lv.{item.level}
+                            <div className="text-[11px] text-stone-400">
+                              {t.enums.slots[item.slot]} · {getSetName(item.setId)} · {t.common.level}
+                              {item.level}
                             </div>
                           </div>
-                          <span className="text-xs font-mono-num text-stone-200">PWR {item.powerRating}</span>
+                          <span className="text-xs font-mono-num text-stone-200 shrink-0">{item.powerRating}</span>
                         </div>
 
                         <div className="flex items-center justify-between pt-2 border-t border-stone-800/80">
@@ -406,7 +453,7 @@ export function ArmoryModal({
                               type="button"
                               onClick={() => onToggleLock(item.instanceId)}
                               className="p-1.5 rounded bg-stone-900 hover:bg-stone-800 text-stone-300 cursor-pointer"
-                              title={item.locked ? 'Unlock Item' : 'Lock Item'}
+                              aria-label={t.common.locked}
                             >
                               {item.locked ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Unlock className="w-3.5 h-3.5" />}
                             </button>
@@ -415,7 +462,7 @@ export function ArmoryModal({
                                 type="button"
                                 onClick={() => onSalvageItem(item.instanceId)}
                                 className="p-1.5 rounded bg-stone-900 hover:bg-red-950 text-stone-400 hover:text-red-300 cursor-pointer"
-                                title="Salvage into Crafting Materials & Coins"
+                                aria-label={t.armory.salvageLabel}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -423,14 +470,14 @@ export function ArmoryModal({
                           </div>
 
                           {isEquipped ? (
-                            <span className="text-[11px] font-semibold text-amber-400">EQUIPPED</span>
+                            <span className="text-[11px] font-semibold text-amber-400">{t.common.equipped}</span>
                           ) : (
                             <button
                               type="button"
                               onClick={() => setCompareCandidate(item)}
                               className="px-3 py-1 rounded bg-stone-800 hover:bg-amber-600 hover:text-stone-950 text-xs font-semibold text-stone-100 transition-colors cursor-pointer"
                             >
-                              Compare & Equip
+                              {t.armory.compareEquip}
                             </button>
                           )}
                         </div>
@@ -446,10 +493,8 @@ export function ArmoryModal({
             <div className="space-y-5">
               <div className="bg-[#0B0E11] border border-stone-800 rounded p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
-                  <h3 className="text-sm font-bold text-stone-100">Guaranteed Equipment Fusion (3-for-1)</h3>
-                  <p className="text-xs text-stone-400 mt-0.5">
-                    Select 3 unlocked, unequipped items with identical model and rarity to forge a higher-tier version. Fusion never fails.
-                  </p>
+                  <h3 className="text-sm font-bold text-stone-100">{t.armory.fusionTitle}</h3>
+                  <p className="text-xs text-stone-400 mt-0.5">{t.armory.fusionDesc}</p>
                 </div>
                 {fusionPreview && (
                   <button
@@ -461,16 +506,19 @@ export function ArmoryModal({
                     className="px-5 py-2.5 rounded bg-amber-600 hover:bg-amber-500 text-stone-950 text-xs font-bold flex items-center gap-2 cursor-pointer shrink-0"
                   >
                     <Merge className="w-4 h-4" />
-                    <span>Confirm Fusion → [{fusionPreview.rarity}] PWR {fusionPreview.powerRating}</span>
+                    <span>
+                      {t.armory.confirmFusion} → [{t.enums.rarities[fusionPreview.rarity]}] {t.common.power} {fusionPreview.powerRating}
+                    </span>
                   </button>
                 )}
               </div>
 
               {fusionPreview && (
                 <div className="bg-[#0B0E11] border border-emerald-500/70 rounded p-4 text-xs space-y-1">
-                  <div className="text-emerald-400 font-semibold">FUSION RESULT PREVIEW</div>
+                  <div className="text-emerald-400 font-semibold">{t.armory.fusionPreview}</div>
                   <div className="text-sm font-bold" style={{ color: RARITY_COLORS[fusionPreview.rarity] }}>
-                    [{fusionPreview.rarity}] {fusionPreview.name} (Lv.{fusionPreview.level} · Power {fusionPreview.powerRating})
+                    [{t.enums.rarities[fusionPreview.rarity]}] {getEquipName(fusionPreview)} ({t.common.level}
+                    {fusionPreview.level} · {t.common.power} {fusionPreview.powerRating})
                   </div>
                 </div>
               )}
@@ -487,7 +535,7 @@ export function ArmoryModal({
                       type="button"
                       onClick={() => toggleFusionPick(item)}
                       disabled={!selected && (!compatible || fusionIds.length >= 3)}
-                      className={`text-left p-3 rounded border transition-colors cursor-pointer ${
+                      className={`text-start p-3 rounded border transition-colors cursor-pointer ${
                         selected
                           ? 'bg-amber-950/50 border-amber-500'
                           : compatible
@@ -495,14 +543,14 @@ export function ArmoryModal({
                             : 'bg-[#0B0E11]/40 border-stone-900 opacity-40 cursor-not-allowed'
                       }`}
                     >
-                      <div className="flex justify-between text-xs font-bold">
+                      <div className="flex justify-between text-xs font-bold gap-2">
                         <span style={{ color: RARITY_COLORS[item.rarity] }}>
-                          [{item.rarity}] {item.name}
+                          [{t.enums.rarities[item.rarity]}] {getEquipName(item)}
                         </span>
-                        <span className="font-mono-num text-stone-300">PWR {item.powerRating}</span>
+                        <span className="font-mono-num text-stone-300 shrink-0">{item.powerRating}</span>
                       </div>
-                      <div className="text-[11px] text-stone-400 capitalize mt-1">
-                        {item.slot} · {selected ? 'Selected for Fusion' : 'Click to Select'}
+                      <div className="text-[11px] text-stone-400 mt-1">
+                        {t.enums.slots[item.slot]} · {selected ? t.armory.selectedFusion : t.armory.clickToSelect}
                       </div>
                     </button>
                   );
@@ -516,6 +564,7 @@ export function ArmoryModal({
               {Object.keys(save.ownedWeapons).map((wId) => {
                 const cfg = WEAPONS_CATALOG[wId];
                 if (!cfg) return null;
+                const wLoc = t.catalog.weapons[wId];
                 const isEquipped = save.equippedWeaponId === wId;
                 const owned = save.ownedWeapons[wId];
                 const eff = getEffectiveWeaponStats({ ...save, equippedWeaponId: wId });
@@ -525,19 +574,22 @@ export function ArmoryModal({
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-sm font-bold text-stone-100">
-                          {cfg.name} <span className="text-xs font-normal text-amber-400 ml-1">({cfg.category})</span>
+                          {wLoc?.name ?? cfg.name}{' '}
+                          <span className="text-xs font-normal text-amber-400 ms-1">
+                            ({t.enums.weaponCategories[cfg.category]})
+                          </span>
                         </div>
-                        <div className="text-xs text-stone-400 mt-0.5">{cfg.description}</div>
-                        <div className="text-[11px] text-sky-400 mt-1">{cfg.specialAbility}</div>
+                        <div className="text-xs text-stone-400 mt-0.5">{wLoc?.desc ?? cfg.description}</div>
+                        <div className="text-[11px] text-sky-400 mt-1">{wLoc?.special ?? cfg.specialAbility}</div>
                       </div>
                       <div className="flex items-center gap-3">
-                        <div className="text-right font-mono-num text-xs">
-                          <div className="text-stone-400">WEAPON POWER</div>
+                        <div className="text-end font-mono-num text-xs">
+                          <div className="text-stone-400 font-sans">{t.armory.weaponPower}</div>
                           <div className="text-base font-bold text-amber-400">{eff.weaponPower}</div>
                         </div>
                         {isEquipped ? (
                           <span className="px-3 py-1.5 rounded bg-amber-600/20 border border-amber-500/60 text-xs font-bold text-amber-400">
-                            EQUIPPED
+                            {t.common.equipped}
                           </span>
                         ) : (
                           <button
@@ -545,7 +597,7 @@ export function ArmoryModal({
                             onClick={() => onEquipWeapon(wId)}
                             className="px-4 py-1.5 rounded bg-stone-800 hover:bg-amber-600 hover:text-stone-950 text-xs font-bold text-stone-100 cursor-pointer"
                           >
-                            Equip Weapon
+                            {t.armory.equipWeapon}
                           </button>
                         )}
                       </div>
@@ -561,9 +613,10 @@ export function ArmoryModal({
                         return (
                           <div key={key} className="bg-[#14191F] border border-stone-800 rounded px-3 py-2 flex items-center justify-between gap-2 text-xs">
                             <div>
-                              <div className="text-stone-200 font-medium">{meta.label}</div>
+                              <div className="text-stone-200 font-medium">{t.enums.weaponUpgrades[key]}</div>
                               <div className="text-[11px] text-stone-400 font-mono-num">
-                                Lv.{lvl} / {meta.maxLevel}
+                                {t.common.level}
+                                {lvl} / {meta.maxLevel}
                               </div>
                             </div>
                             <button
@@ -572,7 +625,7 @@ export function ArmoryModal({
                               onClick={() => onUpgradeWeapon(wId, key)}
                               className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 disabled:bg-stone-800 disabled:text-stone-500 text-stone-950 font-bold font-mono-num cursor-pointer shrink-0"
                             >
-                              {maxed ? 'MAX' : `${cost} C`}
+                              {maxed ? t.common.max : `${cost}`}
                             </button>
                           </div>
                         );
@@ -588,7 +641,7 @@ export function ArmoryModal({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               {/* Permanent Character Upgrades */}
               <div className="bg-[#0B0E11] border border-stone-800 rounded p-4 space-y-3">
-                <div className="text-sm font-bold text-stone-100">Permanent Combat Conditioning</div>
+                <div className="text-sm font-bold text-stone-100">{t.armory.conditioningTitle}</div>
                 <div className="space-y-2">
                   {(Object.keys(CHARACTER_UPGRADE_CONFIG) as CharacterUpgradeKey[]).map((key) => {
                     const cfg = CHARACTER_UPGRADE_CONFIG[key];
@@ -597,20 +650,21 @@ export function ArmoryModal({
                     const cost = getCharacterUpgradeCost(key, lvl);
                     const canAfford = save.coins >= cost;
                     return (
-                      <div key={key} className="bg-[#14191F] border border-stone-800 rounded px-3 py-2 flex items-center justify-between text-xs">
+                      <div key={key} className="bg-[#14191F] border border-stone-800 rounded px-3 py-2 flex items-center justify-between text-xs gap-2">
                         <div>
-                          <div className="font-semibold text-stone-200">{cfg.label}</div>
+                          <div className="font-semibold text-stone-200">{t.enums.charUpgrades[key]}</div>
                           <div className="text-[11px] text-stone-400 font-mono-num">
-                            Lv.{lvl}/{cfg.maxLevel} · +{lvl * cfg.perLevel} {cfg.unit}
+                            {t.common.level}
+                            {lvl}/{cfg.maxLevel} · +{lvl * cfg.perLevel} {cfg.unit}
                           </div>
                         </div>
                         <button
                           type="button"
                           disabled={maxed || !canAfford}
                           onClick={() => onUpgradeCharacter(key)}
-                          className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 disabled:bg-stone-800 disabled:text-stone-500 text-stone-950 font-bold font-mono-num cursor-pointer"
+                          className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 disabled:bg-stone-800 disabled:text-stone-500 text-stone-950 font-bold font-mono-num cursor-pointer shrink-0"
                         >
-                          {maxed ? 'MAX' : `${cost} C`}
+                          {maxed ? t.common.max : `${cost}`}
                         </button>
                       </div>
                     );
@@ -620,15 +674,16 @@ export function ArmoryModal({
 
               {/* Special Abilities */}
               <div className="bg-[#0B0E11] border border-stone-800 rounded p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="text-sm font-bold text-stone-100">Active Special Abilities (2 Slots)</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm font-bold text-stone-100">{t.armory.abilitiesTitle}</div>
                   <div className="text-xs text-amber-400">
-                    Q: {ABILITIES_CATALOG[save.equippedAbilities[0]].name} · E: {ABILITIES_CATALOG[save.equippedAbilities[1]].name}
+                    Q: {t.catalog.abilities[save.equippedAbilities[0]].name} · E: {t.catalog.abilities[save.equippedAbilities[1]].name}
                   </div>
                 </div>
                 <div className="space-y-2.5">
                   {(Object.keys(ABILITIES_CATALOG) as AbilityId[]).map((id) => {
                     const cfg = ABILITIES_CATALOG[id];
+                    const abLoc = t.catalog.abilities[id];
                     const owned = save.abilities[id];
                     const slot0 = save.equippedAbilities[0] === id;
                     const slot1 = save.equippedAbilities[1] === id;
@@ -638,11 +693,19 @@ export function ArmoryModal({
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <div className="font-bold text-stone-100">
-                              {cfg.name} {owned.unlocked && <span className="text-amber-400 ml-1">Lv.{owned.level}</span>}
+                              {abLoc.name}{' '}
+                              {owned.unlocked && (
+                                <span className="text-amber-400 ms-1">
+                                  {t.common.level}
+                                  {owned.level}
+                                </span>
+                              )}
                             </div>
-                            <p className="text-stone-400 mt-0.5">{cfg.description}</p>
+                            <p className="text-stone-400 mt-0.5">{abLoc.desc}</p>
                           </div>
-                          <span className="font-mono-num text-stone-400 shrink-0">CD {cfg.cooldown}s</span>
+                          <span className="font-mono-num text-stone-400 shrink-0">
+                            {t.armory.cooldown} {cfg.cooldown} {t.common.secUnit}
+                          </span>
                         </div>
                         <div className="flex flex-wrap items-center justify-end gap-2">
                           {!owned.unlocked ? (
@@ -652,7 +715,7 @@ export function ArmoryModal({
                               onClick={() => onUnlockAbility(id)}
                               className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 disabled:bg-stone-800 disabled:text-stone-500 text-stone-950 font-bold cursor-pointer"
                             >
-                              Unlock ({cfg.unlockCostCoins} C)
+                              {t.armory.unlockBtn} ({cfg.unlockCostCoins})
                             </button>
                           ) : (
                             <>
@@ -663,7 +726,7 @@ export function ArmoryModal({
                                 className="px-2.5 py-1 rounded bg-stone-800 hover:bg-stone-700 disabled:opacity-40 text-stone-200 flex items-center gap-1 cursor-pointer"
                               >
                                 <ArrowUpCircle className="w-3.5 h-3.5 text-amber-400" />
-                                <span>{owned.level >= cfg.maxLevel ? 'MAX' : `Upgrade (${upCost} C)`}</span>
+                                <span>{owned.level >= cfg.maxLevel ? t.common.max : `${t.armory.upgradeBtn} (${upCost})`}</span>
                               </button>
                               <button
                                 type="button"
@@ -672,7 +735,7 @@ export function ArmoryModal({
                                   slot0 ? 'bg-amber-600 text-stone-950' : 'bg-stone-800 text-stone-300'
                                 }`}
                               >
-                                Slot Q
+                                {t.armory.slotQ}
                               </button>
                               <button
                                 type="button"
@@ -681,7 +744,7 @@ export function ArmoryModal({
                                   slot1 ? 'bg-amber-600 text-stone-950' : 'bg-stone-800 text-stone-300'
                                 }`}
                               >
-                                Slot E
+                                {t.armory.slotE}
                               </button>
                             </>
                           )}

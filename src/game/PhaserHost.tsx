@@ -42,15 +42,35 @@ export function PhaserHost({ bridge, onSceneReady }: PhaserHostProps) {
       scene: [playScene],
     });
 
+    const syncCanvasSize = () => {
+      const el = containerRef.current;
+      if (!el) return;
+      const w = Math.max(320, Math.round(el.clientWidth || window.visualViewport?.width || window.innerWidth));
+      const h = Math.max(240, Math.round(el.clientHeight || window.visualViewport?.height || window.innerHeight));
+      game.scale.resize(w, h);
+      game.scale.refresh();
+    };
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncCanvasSize) : null;
+    ro?.observe(containerRef.current);
+    window.addEventListener('resize', syncCanvasSize);
+    window.addEventListener('orientationchange', syncCanvasSize);
+    window.visualViewport?.addEventListener('resize', syncCanvasSize);
+
     const readyCheck = window.setInterval(() => {
       if (playScene.scene && playScene.sys?.isActive()) {
         window.clearInterval(readyCheck);
+        syncCanvasSize();
         onSceneReady(playScene);
       }
     }, 50);
 
     return () => {
       window.clearInterval(readyCheck);
+      ro?.disconnect();
+      window.removeEventListener('resize', syncCanvasSize);
+      window.removeEventListener('orientationchange', syncCanvasSize);
+      window.visualViewport?.removeEventListener('resize', syncCanvasSize);
       game.destroy(true);
     };
   }, []);

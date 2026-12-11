@@ -340,55 +340,73 @@ export function ensureBaseTextures(scene: Phaser.Scene) {
     ctx.fillRect(18, 23, 20, 8);
   });
 
-  // Enemy textures
+  // Enemy textures (slightly angled 2.5D top-down: offset shadow, visible stance, raised helmet)
   Object.values(ENEMIES_CATALOG).forEach((cfg) => {
-    const size = cfg.isBoss ? 96 : 56;
+    const size = cfg.isBoss ? 104 : 62;
     const half = size / 2;
     const c = scene.textures.createCanvas(`tex_enemy_${cfg.id}`, size, size)!;
     const ctx = c.getContext();
 
-    // Shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    // Angled overhead drop shadow (+4, +7)
+    ctx.fillStyle = 'rgba(0,0,0,0.46)';
     ctx.beginPath();
-    ctx.ellipse(half + 2, half + 5, cfg.radius * 0.95, cfg.radius * 0.78, 0, 0, Math.PI * 2);
+    ctx.ellipse(half + 4, half + 7, cfg.radius * 0.96, cfg.radius * 0.72, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Shoulders / torso
+    // Lower stance / boots peeking beneath rear torso
+    ctx.fillStyle = '#18181b';
+    ctx.fillRect(half - cfg.radius * 0.62, half - cfg.radius * 0.65 + 2, 7, 5);
+    ctx.fillRect(half - cfg.radius * 0.62, half + cfg.radius * 0.42 + 2, 7, 5);
+
+    // Shoulders / torso (vertical perspective compression ~0.88)
     ctx.fillStyle = hexToCss(cfg.colorHex);
     ctx.beginPath();
-    ctx.ellipse(half - 2, half, cfg.radius * 0.72, cfg.radius * 0.98, 0, 0, Math.PI * 2);
+    ctx.ellipse(half - 2, half + 1, cfg.radius * 0.72, cfg.radius * 0.88, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#09090b';
     ctx.lineWidth = 2;
     ctx.stroke();
 
+    // Top shoulder bevel rim light for 2.5D depth
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(half - 2, half, cfg.radius * 0.66, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.stroke();
+
     // Weapon barrel facing right (+X)
-    const barrelLen = cfg.isBoss ? 36 : cfg.attackRange > 100 ? 24 : 15;
+    const barrelLen = cfg.isBoss ? 38 : cfg.attackRange > 100 ? 25 : 16;
     ctx.fillStyle = '#18181b';
     ctx.fillRect(half, half - 3, barrelLen, 6);
     ctx.fillStyle = hexToCss(cfg.accentHex);
     ctx.fillRect(half + barrelLen - 5, half - 2, 5, 4);
 
-    // Helmet / Head
+    // Raised Helmet / Head (-2px Y for angled overhead read)
     ctx.fillStyle = shadeHex(cfg.colorHex, 1.28);
     ctx.beginPath();
-    ctx.arc(half, half, cfg.radius * 0.56, 0, Math.PI * 2);
+    ctx.arc(half, half - 2, cfg.radius * 0.56, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = hexToCss(cfg.accentHex);
     ctx.lineWidth = cfg.isBoss ? 3 : 2;
     ctx.stroke();
 
+    // Specular crown highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.beginPath();
+    ctx.arc(half - 2, half - 4.5, cfg.radius * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+
     // Key Carrier golden pack
     if (cfg.category === 'key_carrier') {
       ctx.fillStyle = '#facc15';
-      ctx.fillRect(half - cfg.radius * 0.9, half - 8, 8, 16);
+      ctx.fillRect(half - cfg.radius * 0.9, half - 7, 8, 15);
     }
 
     // Elite chevrons
     if (cfg.category === 'elite' || cfg.isBoss) {
       ctx.fillStyle = hexToCss(cfg.accentHex);
       ctx.beginPath();
-      ctx.arc(half + 3, half, cfg.isBoss ? 6 : 3.5, 0, Math.PI * 2);
+      ctx.arc(half + 3, half - 2, cfg.isBoss ? 6 : 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -416,45 +434,47 @@ export function bakePlayerTexture(scene: Phaser.Scene, save: SaveData): string {
   const gloveColor = gloves?.visualTint ?? 0x27272a;
   const bootColor = boots?.visualTint ?? 0x1c1917;
 
-  const size = 76;
+  const size = 80;
   const half = size / 2;
   const c = scene.textures.createCanvas(texKey, size, size)!;
   const ctx = c.getContext();
 
-  // Ground shadow (angled top-down)
-  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  // Ground shadow (angled top-down offset +4, +7)
+  ctx.fillStyle = 'rgba(0,0,0,0.48)';
   ctx.beginPath();
-  ctx.ellipse(half + 2, half + 5, 18, 15, 0, 0, Math.PI * 2);
+  ctx.ellipse(half + 4, half + 7, 19, 14.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Boots peeking slightly behind
+  // Boots peeking slightly below/behind torso (+2px Y)
   ctx.fillStyle = hexToCss(bootColor);
-  ctx.fillRect(half - 11, half - 13, 8, 6);
-  ctx.fillRect(half - 11, half + 7, 8, 6);
+  ctx.fillRect(half - 12, half - 11, 8, 6);
+  ctx.fillRect(half - 12, half + 8, 8, 6);
 
-  // Pants / Legs
+  // Pants / Legs (compressed Y for overhead angle)
   ctx.fillStyle = hexToCss(pantsColor);
   ctx.beginPath();
-  ctx.ellipse(half - 4, half, 12, 16, 0, 0, Math.PI * 2);
+  ctx.ellipse(half - 4, half + 2, 12, 14, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Tactical Plate Carrier Vest / Shoulders
+  // Tactical Plate Carrier Vest / Shoulders (compressed Y + slight front-skirt shading)
   ctx.fillStyle = hexToCss(vestColor);
   ctx.beginPath();
-  ctx.roundRect(half - 12, half - 17, 22, 34, 8);
+  ctx.roundRect(half - 12, half - 15, 22, 30, 8);
   ctx.fill();
   ctx.strokeStyle = '#09090b';
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Plate carrier straps
-  ctx.fillStyle = shadeHex(vestColor, 1.3);
-  ctx.fillRect(half - 6, half - 14, 10, 28);
+  // Plate carrier straps + top highlight
+  ctx.fillStyle = shadeHex(vestColor, 1.32);
+  ctx.fillRect(half - 6, half - 12.5, 10, 25);
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  ctx.fillRect(half - 9, half - 14, 16, 3);
 
   // Gloved arms holding weapon
   ctx.fillStyle = hexToCss(gloveColor);
   ctx.beginPath();
-  ctx.arc(half + 12, half + 6, 4.5, 0, Math.PI * 2);
+  ctx.arc(half + 12, half + 5.5, 4.5, 0, Math.PI * 2);
   ctx.arc(half + 17, half - 2, 4, 0, Math.PI * 2);
   ctx.fill();
 
@@ -464,18 +484,24 @@ export function bakePlayerTexture(scene: Phaser.Scene, save: SaveData): string {
   ctx.fillStyle = hexToCss(weapon.colorHex);
   ctx.fillRect(half + 10, half - 1.5, Math.max(8, weapon.barrelLength - 10), 3);
 
-  // Ballistic Helmet
+  // Raised Ballistic Helmet (-2px Y for angled overhead silhouette)
   ctx.fillStyle = hexToCss(helmetColor);
   ctx.beginPath();
-  ctx.arc(half, half, 11.5, 0, Math.PI * 2);
+  ctx.arc(half, half - 2, 11.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = '#09090b';
   ctx.lineWidth = 2;
   ctx.stroke();
 
+  // Crown rim light on helmet
+  ctx.fillStyle = 'rgba(255,255,255,0.2)';
+  ctx.beginPath();
+  ctx.arc(half - 2.5, half - 5, 4.2, 0, Math.PI * 2);
+  ctx.fill();
+
   // Helmet NVG / Visor highlight facing +X
   ctx.fillStyle = '#cbd5e1';
-  ctx.fillRect(half + 7, half - 4, 4, 8);
+  ctx.fillRect(half + 7, half - 6, 4, 8);
 
   c.refresh();
   return texKey;

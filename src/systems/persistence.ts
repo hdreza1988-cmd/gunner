@@ -1,6 +1,7 @@
 import { instantiateEquipment } from '../data/equipment';
 import { generateMissionsForPeriod, getMissionCycleKey } from '../data/missions';
 import { createInitialOwnedWeapon } from '../data/weapons';
+import { TRANSLATION_BUNDLES, detectDeviceLanguage } from '../i18n';
 import { GameSettings, MissionPeriod, SaveData } from '../types/game';
 
 const DB_NAME = 'MilitarySurvivalDB';
@@ -12,6 +13,7 @@ const PREF_LS_KEY = 'military_survival_prefs_v1';
 export function getDefaultSettings(): GameSettings {
   const isTouchLikely = typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
   return {
+    language: detectDeviceLanguage(),
     targetPriority: 'nearest',
     mobileMode: isTouchLikely ? 'joystick' : 'joystick',
     mobileLayout: {
@@ -171,15 +173,18 @@ export async function loadSaveData(): Promise<SaveData> {
     });
     db.close();
     if (raw && raw.playerId) {
-      // Merge default settings keys in case new fields exist
+      const defaults = getDefaultSettings();
+      const rawLang = raw.settings?.language;
+      const validLanguage = rawLang && rawLang in TRANSLATION_BUNDLES ? rawLang : defaults.language;
       const merged: SaveData = {
         ...createInitialSaveData(),
         ...raw,
         settings: {
-          ...getDefaultSettings(),
+          ...defaults,
           ...(raw.settings ?? {}),
+          language: validLanguage,
           mobileLayout: {
-            ...getDefaultSettings().mobileLayout,
+            ...defaults.mobileLayout,
             ...(raw.settings?.mobileLayout ?? {}),
           },
         },
@@ -191,7 +196,25 @@ export async function loadSaveData(): Promise<SaveData> {
     try {
       const ls = localStorage.getItem(PREF_LS_KEY);
       if (ls) {
-        return refreshMissionCycles(JSON.parse(ls) as SaveData);
+        const parsed = JSON.parse(ls) as Partial<SaveData>;
+        if (parsed && parsed.playerId) {
+          const defaults = getDefaultSettings();
+          const rawLang = parsed.settings?.language;
+          const validLanguage = rawLang && rawLang in TRANSLATION_BUNDLES ? rawLang : defaults.language;
+          return refreshMissionCycles({
+            ...createInitialSaveData(),
+            ...parsed,
+            settings: {
+              ...defaults,
+              ...(parsed.settings ?? {}),
+              language: validLanguage,
+              mobileLayout: {
+                ...defaults.mobileLayout,
+                ...(parsed.settings?.mobileLayout ?? {}),
+              },
+            },
+          });
+        }
       }
     } catch {
       // ignore

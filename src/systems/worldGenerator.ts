@@ -180,13 +180,15 @@ export function generateChunk(
       }
     }
 
+    const nameIndex = Math.floor(rng() * names.length);
     ruin = {
       id: ruinId,
       chunkKey: key,
       x: rx,
       y: ry,
       ruinType,
-      name: names[Math.floor(rng() * names.length)],
+      name: names[nameIndex],
+      nameIndex,
       opened: openedRuinsSet.has(ruinId),
       discovered: discoveredRuinsSet.has(ruinId) || openedRuinsSet.has(ruinId),
     };

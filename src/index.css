@@ -4,14 +4,21 @@
   :root {
     --font-display: 'Oswald', sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-rtl: 'Vazirmatn', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
   }
 
   html,
   body,
   #root {
     width: 100%;
-    height: 100%;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
@@ -19,11 +26,21 @@
     color: #F3F4F6;
     font-family: var(--font-sans);
     touch-action: none;
+    overscroll-behavior: none;
+  }
+
+  html[dir="rtl"] body,
+  html[dir="rtl"] #root {
+    font-family: var(--font-rtl);
   }
 }
 
 .font-display {
   font-family: var(--font-display);
+}
+
+html[dir="rtl"] .font-display {
+  font-family: var(--font-rtl);
 }
 
 .font-mono-num {
@@ -35,7 +52,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom sleek tactical scrollbar for modal panels */
+.safe-area-overlay {
+  padding-top: max(0.5rem, var(--safe-top));
+  padding-right: max(0.75rem, var(--safe-right));
+  padding-bottom: max(0.5rem, var(--safe-bottom));
+  padding-left: max(0.75rem, var(--safe-left));
+}
+
 .tactical-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;

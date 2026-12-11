@@ -4,7 +4,14 @@ import { ENEMIES_CATALOG } from '../data/enemies';
 import { instantiateEquipment } from '../data/equipment';
 import { getStageConfig } from '../data/stages';
 import { WEAPONS_CATALOG } from '../data/weapons';
+import {
+  formatTemplate,
+  getLocalizedRuinName,
+  getLocalizedStageTitle,
+  getTranslations,
+} from '../i18n';
 import { audioSystem } from '../systems/audioSystem';
+import { computeAdaptiveZoom } from '../systems/cameraMath';
 import { computePlayerStats } from '../systems/statCalculator';
 import { CHUNK_SIZE, GeneratedChunk, ObstacleRect, generateChunk } from '../systems/worldGenerator';
 import {
@@ -24,6 +31,15 @@ import {
   WorldEventData,
 } from '../types/game';
 import { bakePlayerTexture, ensureBaseTextures } from './textures/TextureFactory';
+
+function getRuinNameIndex(r: RuinData): number {
+  if (typeof r.nameIndex === 'number') return r.nameIndex;
+  let h = 0;
+  for (let i = 0; i < r.id.length; i++) {
+    h = (h * 31 + r.id.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
 
 export interface GameBridge {
   getSaveData: () => SaveData;
@@ -103,8 +119,6 @@ export class PhaserGameScene extends Phaser.Scene {
   private droneSprite: Phaser.GameObjects.Image | null = null;
 
   private worldLayer!: Phaser.GameObjects.Container;
-  private entityLayer!: Phaser.GameObjects.Container;
-  private fxLayer!: Phaser.GameObjects.Container;
   private weatherGraphics!: Phaser.GameObjects.Graphics;
   private nightOverlay!: Phaser.GameObjects.Graphics;
 
@@ -229,7 +243,10 @@ export class PhaserGameScene extends Phaser.Scene {
     }
     this.paused = false;
     audioSystem.playLootChime();
-    this.bridge.onToast(`Tactical Upgrade: ${option.title}`, 'loot');
+    const save = this.bridge.getSaveData();
+    const t = getTranslations(save.settings.language);
+    const localizedTitle = t.catalog.tempUpgrades[option.id]?.title ?? option.title;
+    this.bridge.onToast(formatTemplate(t.notifications.tempUpgrade, { title: localizedTitle }), 'loot');
   }
 
   public setSimulationPaused(paused: boolean) {
@@ -240,12 +257,40 @@ export class PhaserGameScene extends Phaser.Scene {
     }
   }
 
+  private applyCameraZoom(save: SaveData) {
+    const zoom = computeAdaptiveZoom(this.scale.width, this.scale.height, save.settings.cameraZoom);
+    this.cameras.main.setZoom(zoom);
+  }
+
+  private yDepth(y: number): number {
+    return 10 + (0.5 + Math.atan(y / 2500) / Math.PI) * 2;
+  }
+
   public refreshPlayerAppearanceAndStats() {
     if (!this.bridge || !this.playerSprite) return;
     const save = this.bridge.getSaveData();
+    const t = getTranslations(save.settings.language);
+    const fontFamily = t.meta.dir === 'rtl' ? 'Vazirmatn, sans-serif' : 'Plus Jakarta Sans, sans-serif';
     bakePlayerTexture(this, save);
     this.playerSprite.setTexture('tex_player_dynamic');
+    this.applyCameraZoom(save);
     this.recomputeStats();
+
+    // Update existing loaded chunk labels so language switches apply immediately
+    for (const vis of this.loadedChunks.values()) {
+      if (vis.ruinLabel && vis.data.ruin) {
+        const r = this.persistentRuins.get(vis.data.ruin.id) ?? vis.data.ruin;
+        const text = r.opened
+          ? t.hud.openedRuinLabel
+          : getLocalizedRuinName(save.settings.language, r.ruinType, getRuinNameIndex(r));
+        vis.ruinLabel.setText(text).setStyle({ fontFamily });
+      }
+      if (vis.eventLabel && vis.data.event && !this.completedEvents.has(vis.data.event.id)) {
+        const title = t.catalog.eventTitles[vis.data.event.type] ?? vis.data.event.title;
+        vis.eventLabel.setText(title).setStyle({ fontFamily });
+      }
+    }
+    this.pushHudSnapshot();
   }
 
   public startNewStage(stageNumber: number) {
@@ -286,7 +331,7 @@ export class PhaserGameScene extends Phaser.Scene {
     this.playerSprite.setTexture('tex_player_dynamic');
     this.playerSprite.setPosition(0, 0);
     this.cameras.main.centerOn(0, 0);
-    this.cameras.main.setZoom(save.settings.cameraZoom);
+    this.applyCameraZoom(save);
 
     this.updateChunksAroundPlayer();
     this.spawnCurrentWave();
@@ -299,11 +344,9 @@ export class PhaserGameScene extends Phaser.Scene {
     bakePlayerTexture(this, save);
 
     this.worldLayer = this.add.container(0, 0).setDepth(1);
-    this.entityLayer = this.add.container(0, 0).setDepth(10);
-    this.fxLayer = this.add.container(0, 0).setDepth(20);
 
     this.targetReticle = this.add.graphics().setDepth(15);
-    this.playerSprite = this.add.image(0, 0, 'tex_player_dynamic').setDepth(12);
+    this.playerSprite = this.add.image(0, 0, 'tex_player_dynamic').setDepth(this.yDepth(0));
     this.muzzleSprite = this.add.image(0, 0, 'tex_muzzle').setDepth(14).setVisible(false);
     this.reloadBg = this.add.rectangle(0, 32, 42, 6, 0x09090b, 0.85).setDepth(16).setVisible(false);
     this.reloadFill = this.add.rectangle(0, 32, 40, 4, 0xf59e0b, 1).setDepth(17).setVisible(false);
@@ -321,9 +364,13 @@ export class PhaserGameScene extends Phaser.Scene {
       });
     }
 
-    // Camera setup
+    // Camera setup + responsive resize handling
     this.cameras.main.startFollow(this.playerSprite, true, 0.14, 0.14);
-    this.cameras.main.setZoom(save.settings.cameraZoom);
+    this.applyCameraZoom(save);
+    this.scale.on('resize', () => {
+      if (!this.bridge || !this.cameras?.main) return;
+      this.applyCameraZoom(this.bridge.getSaveData());
+    });
 
     // Keyboard & Pointer inputs
     if (this.input.keyboard) {
@@ -355,6 +402,12 @@ export class PhaserGameScene extends Phaser.Scene {
       }
     });
     window.addEventListener('blur', this.handleWindowBlur);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      window.removeEventListener('blur', this.handleWindowBlur);
+    });
+    this.events.once(Phaser.Scenes.Events.DESTROY, () => {
+      window.removeEventListener('blur', this.handleWindowBlur);
+    });
 
     this.startNewStage(save.currentStage);
   }
@@ -452,10 +505,12 @@ export class PhaserGameScene extends Phaser.Scene {
       .setDepth(0);
     this.worldLayer.add(groundTile);
 
+    const t = getTranslations(save.settings.language);
+    const labelFont = t.meta.dir === 'rtl' ? 'Vazirmatn, sans-serif' : 'Plus Jakarta Sans, sans-serif';
+
     const obstacleSprites: Phaser.GameObjects.Image[] = [];
     for (const obs of data.obstacles) {
-      const sp = this.add.image(obs.x, obs.y, `tex_obs_${obs.kind}`).setDepth(4);
-      this.entityLayer.add(sp);
+      const sp = this.add.image(obs.x, obs.y, `tex_obs_${obs.kind}`).setDepth(this.yDepth(obs.y));
       obstacleSprites.push(sp);
     }
 
@@ -466,10 +521,13 @@ export class PhaserGameScene extends Phaser.Scene {
       this.persistentRuins.set(savedRuin.id, savedRuin);
       ruinSprite = this.add
         .image(savedRuin.x, savedRuin.y, savedRuin.opened ? 'tex_ruin_opened' : 'tex_ruin_locked')
-        .setDepth(3);
+        .setDepth(savedRuin.opened ? 3 : this.yDepth(savedRuin.y));
+      const ruinText = savedRuin.opened
+        ? t.hud.openedRuinLabel
+        : getLocalizedRuinName(save.settings.language, savedRuin.ruinType, getRuinNameIndex(savedRuin));
       ruinLabel = this.add
-        .text(savedRuin.x, savedRuin.y - 54, savedRuin.opened ? 'OPENED RUIN' : `${savedRuin.name}`, {
-          fontFamily: 'Plus Jakarta Sans, sans-serif',
+        .text(savedRuin.x, savedRuin.y - 54, ruinText, {
+          fontFamily: labelFont,
           fontSize: '11px',
           color: savedRuin.opened ? '#10b981' : '#fbbf24',
           backgroundColor: 'rgba(11,14,17,0.75)',
@@ -478,17 +536,17 @@ export class PhaserGameScene extends Phaser.Scene {
         .setOrigin(0.5)
         .setDepth(18)
         .setVisible(savedRuin.discovered);
-      this.entityLayer.add(ruinSprite);
     }
 
     let eventSprite: Phaser.GameObjects.Image | undefined;
     let eventLabel: Phaser.GameObjects.Text | undefined;
     if (data.event && !this.completedEvents.has(data.event.id)) {
       this.persistentEvents.set(data.event.id, data.event);
-      eventSprite = this.add.image(data.event.x, data.event.y, 'tex_event_crate').setDepth(4);
+      eventSprite = this.add.image(data.event.x, data.event.y, 'tex_event_crate').setDepth(this.yDepth(data.event.y));
+      const eventTitle = t.catalog.eventTitles[data.event.type] ?? data.event.title;
       eventLabel = this.add
-        .text(data.event.x, data.event.y - 38, data.event.title, {
-          fontFamily: 'Plus Jakarta Sans, sans-serif',
+        .text(data.event.x, data.event.y - 38, eventTitle, {
+          fontFamily: labelFont,
           fontSize: '11px',
           color: '#38bdf8',
           backgroundColor: 'rgba(11,14,17,0.78)',
@@ -496,7 +554,6 @@ export class PhaserGameScene extends Phaser.Scene {
         })
         .setOrigin(0.5)
         .setDepth(18);
-      this.entityLayer.add(eventSprite);
     }
 
     this.loadedChunks.set(data.key, {
@@ -529,7 +586,12 @@ export class PhaserGameScene extends Phaser.Scene {
     }
 
     const wave = this.stageConfig.waves[this.currentWaveIdx];
-    this.bridge.onToast(`Wave ${wave.waveNumber}/${this.stageConfig.waves.length} Incoming`, 'info');
+    const save = this.bridge.getSaveData();
+    const t = getTranslations(save.settings.language);
+    this.bridge.onToast(
+      formatTemplate(t.notifications.waveIncoming, { n: wave.waveNumber, total: this.stageConfig.waves.length }),
+      'info'
+    );
 
     for (const entry of wave.enemies) {
       const cfg = ENEMIES_CATALOG[entry.enemyId];
@@ -553,13 +615,16 @@ export class PhaserGameScene extends Phaser.Scene {
     this.spawnEnemy(cfg, sx, sy, true);
     this.shakeIntensity = Math.max(this.shakeIntensity, 9);
     audioSystem.playExplosion();
-    this.bridge.onToast(`WARNING: ${cfg.name} Deployed!`, 'warning');
+    const save = this.bridge.getSaveData();
+    const t = getTranslations(save.settings.language);
+    const bossName = t.catalog.enemies[cfg.id] ?? cfg.name;
+    this.bridge.onToast(formatTemplate(t.notifications.bossDeployed, { name: bossName }), 'warning');
   }
 
   private spawnEnemy(cfg: EnemyConfig, x: number, y: number, isMissionEnemy: boolean) {
     const stageMult = 1 + (this.stageConfig.stageNumber - 1) * 0.22;
     const maxHealth = Math.round(cfg.health * stageMult);
-    const sprite = this.add.image(x, y, `tex_enemy_${cfg.id}`).setDepth(11);
+    const sprite = this.add.image(x, y, `tex_enemy_${cfg.id}`).setDepth(this.yDepth(y));
     const barW = cfg.isBoss ? 68 : 34;
     const hpBg = this.add.rectangle(x, y - cfg.radius - 10, barW, 5, 0x09090b, 0.85).setDepth(15);
     const hpFill = this.add.rectangle(x, y - cfg.radius - 10, barW - 2, 3, cfg.isBoss ? 0xf59e0b : 0xef4444, 1).setDepth(16);
@@ -679,6 +744,7 @@ export class PhaserGameScene extends Phaser.Scene {
 
       const nextPos = this.resolveObstacleSlide(this.playerSprite.x + nx * step, this.playerSprite.y + ny * step, 17, obstacles);
       this.playerSprite.setPosition(nextPos.x, nextPos.y);
+      this.playerSprite.setDepth(this.yDepth(nextPos.y));
 
       this.walkAnimTime += dt * 13;
       const bob = 1 + Math.sin(this.walkAnimTime) * 0.045;
@@ -689,6 +755,7 @@ export class PhaserGameScene extends Phaser.Scene {
       }
     } else {
       this.playerSprite.setScale(1, 1);
+      this.playerSprite.setDepth(this.yDepth(this.playerSprite.y));
     }
 
     // Hurt tint decay
@@ -1072,6 +1139,7 @@ export class PhaserGameScene extends Phaser.Scene {
     this.sessionCoins += coins;
     this.sessionScore += score;
 
+    const t = getTranslations(save.settings.language);
     // Key Drop + Pity System
     let droppedKey: KeyType | undefined;
     if (e.cfg.keyDropChance > 0) {
@@ -1082,7 +1150,8 @@ export class PhaserGameScene extends Phaser.Scene {
           ? Math.min(3, Math.floor(this.stageConfig.stageNumber / 2))
           : Math.floor(Math.random() * Math.min(4, 1 + Math.ceil(this.stageConfig.stageNumber / 2)));
         droppedKey = keyTypes[idx];
-        this.bridge.onToast(`Key Recovered: ${droppedKey.replace('_', ' ').toUpperCase()} KEY`, 'loot');
+        const keyLabel = t.enums.keys[droppedKey] ?? droppedKey;
+        this.bridge.onToast(formatTemplate(t.notifications.keyRecovered, { key: keyLabel }), 'loot');
         audioSystem.playLootChime();
       }
     }
@@ -1095,7 +1164,9 @@ export class PhaserGameScene extends Phaser.Scene {
       const pool = ['assault_helmet', 'assault_vest', 'recon_gloves', 'recon_boots', 'heavy_vest', 'heavy_pants', 'std_gloves'];
       droppedItem = instantiateEquipment(pool[Math.floor(Math.random() * pool.length)], rarity, Math.max(1, this.stageConfig.stageNumber));
       this.sessionLoot.push(droppedItem);
-      this.bridge.onToast(`Loot Drop: [${droppedItem.rarity}] ${droppedItem.name}`, 'loot');
+      const rarityLabel = t.enums.rarities[droppedItem.rarity] ?? droppedItem.rarity;
+      const itemName = t.catalog.equipment[droppedItem.templateId]?.name ?? droppedItem.name;
+      this.bridge.onToast(formatTemplate(t.notifications.lootDrop, { rarity: rarityLabel, name: itemName }), 'loot');
     }
 
     this.bridge.onCollectLoot({
@@ -1148,7 +1219,9 @@ export class PhaserGameScene extends Phaser.Scene {
       if (e.cfg.isBoss) {
         if (e.health < e.maxHealth * 0.5 && e.phase === 1) {
           e.phase = 2;
-          this.bridge.onToast(`${e.cfg.name} enters Phase 2!`, 'warning');
+          const tBoss = getTranslations(this.bridge.getSaveData().settings.language);
+          const bossName = tBoss.catalog.enemies[e.cfg.id] ?? e.cfg.name;
+          this.bridge.onToast(formatTemplate(tBoss.notifications.bossPhase2, { name: bossName }), 'warning');
           this.shakeIntensity = Math.max(this.shakeIntensity, 7);
         }
         if (e.specialCooldown <= 0) {
@@ -1171,6 +1244,7 @@ export class PhaserGameScene extends Phaser.Scene {
         const resolved = this.resolveObstacleSlide(nx, ny, e.cfg.radius, obstacles);
         e.sprite.setPosition(resolved.x, resolved.y);
       }
+      e.sprite.setDepth(this.yDepth(e.sprite.y));
 
       // Standard Attack
       if (dist <= e.cfg.attackRange + 8 && e.attackCooldown <= 0) {
@@ -1314,6 +1388,7 @@ export class PhaserGameScene extends Phaser.Scene {
     const owned = save.abilities[id];
     if (!owned || !owned.unlocked || this.abilityCooldowns[id] > 0) return;
 
+    const t = getTranslations(save.settings.language);
     const cfg = ABILITIES_CATALOG[id];
     this.abilityCooldowns[id] = cfg.cooldown;
     const lvl = owned.level;
@@ -1336,15 +1411,15 @@ export class PhaserGameScene extends Phaser.Scene {
       this.playerHealth = Math.min(this.stats.maxHealth, this.playerHealth + heal);
       audioSystem.playLootChime();
       this.spawnImpactSpark(this.playerSprite.x, this.playerSprite.y, 0x10b981, 14);
-      this.bridge.onToast(`Medkit Applied (+${heal} HP)`, 'info');
+      this.bridge.onToast(formatTemplate(t.notifications.medkitApplied, { heal }), 'info');
     } else if (id === 'drone') {
       this.droneTimer = 11 + lvl * 2;
       audioSystem.playUiClick(780);
-      this.bridge.onToast('MQ-4 Combat Drone Deployed', 'info');
+      this.bridge.onToast(t.notifications.droneDeployed, 'info');
     } else if (id === 'airstrike') {
       const cx = this.lockedEnemy ? this.lockedEnemy.sprite.x : this.playerSprite.x + Math.cos(this.playerSprite.rotation) * 200;
       const cy = this.lockedEnemy ? this.lockedEnemy.sprite.y : this.playerSprite.y + Math.sin(this.playerSprite.rotation) * 200;
-      this.bridge.onToast('Precision Air Strike Inbound', 'warning');
+      this.bridge.onToast(t.notifications.airstrikeInbound, 'warning');
       for (let s = 0; s < 3; s++) {
         const sx = cx + (Math.random() - 0.5) * 120;
         const sy = cy + (Math.random() - 0.5) * 120;
@@ -1364,7 +1439,7 @@ export class PhaserGameScene extends Phaser.Scene {
       this.adrenalineTimer = 7 + lvl;
       this.recomputeStats();
       audioSystem.playLootChime();
-      this.bridge.onToast('Combat Adrenaline Active', 'info');
+      this.bridge.onToast(t.notifications.adrenalineActive, 'info');
     }
   }
 
@@ -1405,6 +1480,8 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   private updateWorldInteractions(dt: number) {
+    const save = this.bridge.getSaveData();
+    const t = getTranslations(save.settings.language);
     // Discover ruins when within detection range
     for (const chunk of this.loadedChunks.values()) {
       if (chunk.data.ruin) {
@@ -1416,7 +1493,8 @@ export class PhaserGameScene extends Phaser.Scene {
             this.persistentRuins.set(r.id, r);
             chunk.ruinLabel?.setVisible(true);
             this.bridge.onCollectLoot({ ruinDiscoveredId: r.id });
-            this.bridge.onToast(`Discovered: ${r.name}`, 'info');
+            const localizedName = getLocalizedRuinName(save.settings.language, r.ruinType, getRuinNameIndex(r));
+            this.bridge.onToast(formatTemplate(t.notifications.discovered, { name: localizedName }), 'info');
           }
         }
       }
@@ -1430,12 +1508,14 @@ export class PhaserGameScene extends Phaser.Scene {
     const target = this.getNearbyInteractable();
     if (!target) return;
     const save = this.bridge.getSaveData();
+    const t = getTranslations(save.settings.language);
 
     if (target.type === 'ruin') {
       const r = target.ruin;
       const keyCount = save.keys[r.ruinType] ?? 0;
+      const keyLabel = t.enums.keys[r.ruinType] ?? r.ruinType;
       if (keyCount <= 0) {
-        this.bridge.onToast(`Requires ${r.ruinType.replace('_', ' ').toUpperCase()} Key`, 'warning');
+        this.bridge.onToast(formatTemplate(t.notifications.requiresKey, { key: keyLabel }), 'warning');
         audioSystem.playUiClick(240);
         return;
       }
@@ -1444,8 +1524,8 @@ export class PhaserGameScene extends Phaser.Scene {
       r.discovered = true;
       this.persistentRuins.set(r.id, r);
       const vis = this.loadedChunks.get(r.chunkKey);
-      vis?.ruinSprite?.setTexture('tex_ruin_opened');
-      vis?.ruinLabel?.setText('OPENED RUIN').setColor('#10b981');
+      vis?.ruinSprite?.setTexture('tex_ruin_opened').setDepth(3);
+      vis?.ruinLabel?.setText(t.hud.openedRuinLabel).setColor('#10b981');
 
       // Generate guaranteed rare ruin reward
       const exclusiveIds = ['classified_helmet', 'classified_vest', 'assault_vest', 'recon_helmet', 'heavy_vest'];
@@ -1471,7 +1551,12 @@ export class PhaserGameScene extends Phaser.Scene {
         ruinOpenedId: r.id,
         ruinKeyUsed: r.ruinType,
       });
-      this.bridge.onToast(`Vault Opened! [${item.rarity}] ${item.name} + ${bonusGems} Gems`, 'loot');
+      const rarityLabel = t.enums.rarities[item.rarity] ?? item.rarity;
+      const itemName = t.catalog.equipment[item.templateId]?.name ?? item.name;
+      this.bridge.onToast(
+        formatTemplate(t.notifications.vaultOpened, { rarity: rarityLabel, name: itemName, gems: bonusGems }),
+        'loot'
+      );
     } else if (target.type === 'event') {
       const ev = target.event;
       this.completedEvents.add(ev.id);
@@ -1487,7 +1572,8 @@ export class PhaserGameScene extends Phaser.Scene {
       this.playerHealth = Math.min(this.stats.maxHealth, this.playerHealth + 25);
       audioSystem.playLootChime();
       this.bridge.onCollectLoot({ coins: ev.rewardCoins, score: ev.rewardScore });
-      this.bridge.onToast(`${ev.title} Secured! +${ev.rewardCoins} Coins`, 'loot');
+      const title = t.catalog.eventTitles[ev.type] ?? ev.title;
+      this.bridge.onToast(formatTemplate(t.notifications.eventSecured, { title, coins: ev.rewardCoins }), 'loot');
     }
   }
 
@@ -1509,20 +1595,26 @@ export class PhaserGameScene extends Phaser.Scene {
 
     const w = this.scale.width;
     const h = this.scale.height;
+    const zoom = Math.max(0.25, this.cameras.main.zoom || 1);
+    const spanW = w / zoom;
+    const spanH = h / zoom;
+    const left = -(spanW - w) * 0.5;
+    const top = -(spanH - h) * 0.5;
     const weather: WeatherType = this.stageConfig.weather;
 
     if (weather === 'rain' || weather === 'storm') {
-      this.weatherGraphics.lineStyle(1.3, 0x94a3b8, weather === 'storm' ? 0.34 : 0.22);
+      this.weatherGraphics.lineStyle(1.3 / zoom, 0x94a3b8, weather === 'storm' ? 0.34 : 0.22);
       const count = save.settings.graphicsQuality === 'low' ? 35 : 80;
       for (let i = 0; i < count; i++) {
         const p = this.weatherParticles[i];
         p.x -= p.speed * 0.24 * dt;
         p.y += p.speed * dt;
-        if (p.y > h) {
-          p.y = -20;
-          p.x = Math.random() * (w + 160);
+        if (p.y > top + spanH + 20) {
+          p.y = top - 20;
+          p.x = left + Math.random() * (spanW + 160);
         }
-        if (p.x < -20) p.x += w + 60;
+        if (p.x < left - 40) p.x += spanW + 120;
+        if (p.x > left + spanW + 160) p.x = left + Math.random() * spanW;
         this.weatherGraphics.lineBetween(p.x, p.y, p.x - 4, p.y + p.len);
       }
     } else if (weather === 'snow') {
@@ -1531,19 +1623,22 @@ export class PhaserGameScene extends Phaser.Scene {
         const p = this.weatherParticles[i];
         p.x += Math.sin(this.stageElapsedSec + i) * 18 * dt;
         p.y += 75 * dt;
-        if (p.y > h) {
-          p.y = -10;
-          p.x = Math.random() * w;
+        if (p.y > top + spanH + 15) {
+          p.y = top - 10;
+          p.x = left + Math.random() * spanW;
         }
-        this.weatherGraphics.fillCircle(p.x, p.y, 2);
+        if (p.x < left - 15 || p.x > left + spanW + 15) {
+          p.x = left + Math.random() * spanW;
+        }
+        this.weatherGraphics.fillCircle(p.x, p.y, 2 / zoom);
       }
     } else if (weather === 'fog' || weather === 'sandstorm') {
       const col = weather === 'sandstorm' ? 0xd97706 : 0x94a3b8;
       this.weatherGraphics.fillStyle(col, weather === 'sandstorm' ? 0.14 : 0.12);
-      this.weatherGraphics.fillRect(0, 0, w, h);
+      this.weatherGraphics.fillRect(left - 4, top - 4, spanW + 8, spanH + 8);
     } else if (weather === 'night') {
       this.nightOverlay.fillStyle(0x020617, 0.34);
-      this.nightOverlay.fillRect(0, 0, w, h);
+      this.nightOverlay.fillRect(left - 4, top - 4, spanW + 8, spanH + 8);
     }
   }
 
@@ -1595,6 +1690,8 @@ export class PhaserGameScene extends Phaser.Scene {
 
   private pushHudSnapshot() {
     const save = this.bridge.getSaveData();
+    const lang = save.settings.language;
+    const t = getTranslations(lang);
     const boss = this.enemies.find((e) => e.alive && e.cfg.isBoss);
     const missionLiving = this.enemies.filter((e) => e.alive && e.isMissionEnemy);
     const nearestObjective = missionLiving[0];
@@ -1610,12 +1707,15 @@ export class PhaserGameScene extends Phaser.Scene {
     let nearbyInteractPrompt: string | null = null;
     if (nearby?.type === 'ruin') {
       const kCount = save.keys[nearby.ruin.ruinType] ?? 0;
+      const ruinName = getLocalizedRuinName(lang, nearby.ruin.ruinType, getRuinNameIndex(nearby.ruin));
+      const keyName = t.enums.keys[nearby.ruin.ruinType] ?? nearby.ruin.ruinType;
       nearbyInteractPrompt =
         kCount > 0
-          ? `Unlock ${nearby.ruin.name} (Uses 1 ${nearby.ruin.ruinType.replace('_', ' ')} Key)`
-          : `Locked: Requires ${nearby.ruin.ruinType.replace('_', ' ')} Key`;
+          ? formatTemplate(t.hud.unlockPrompt, { name: ruinName, key: keyName })
+          : formatTemplate(t.hud.lockedPrompt, { key: keyName });
     } else if (nearby?.type === 'event') {
-      nearbyInteractPrompt = `Secure ${nearby.event.title}`;
+      const evTitle = t.catalog.eventTitles[nearby.event.type] ?? nearby.event.title;
+      nearbyInteractPrompt = formatTemplate(t.hud.securePrompt, { title: evTitle });
     }
 
     const hud: HudSnapshot = {
@@ -1627,7 +1727,7 @@ export class PhaserGameScene extends Phaser.Scene {
       isReloading: this.isReloading,
       reloadProgress: this.isReloading ? Math.min(1, this.reloadElapsed / this.stats.reloadTime) : 0,
       stageNumber: this.stageConfig.stageNumber,
-      stageName: this.stageConfig.name,
+      stageName: getLocalizedStageTitle(lang, this.stageConfig.stageNumber),
       waveIndex: Math.min(this.stageConfig.waves.length, this.currentWaveIdx + 1),
       totalWaves: this.stageConfig.waves.length,
       remainingMissionEnemies: missionLiving.length,
@@ -1635,7 +1735,7 @@ export class PhaserGameScene extends Phaser.Scene {
       biome: this.stageConfig.biome,
       weather: this.stageConfig.weather,
       bossActive: Boolean(boss),
-      bossName: boss?.cfg.name ?? '',
+      bossName: boss ? (t.catalog.enemies[boss.cfg.id] ?? boss.cfg.name) : '',
       bossHealth: boss ? Math.max(0, Math.round(boss.health)) : 0,
       bossMaxHealth: boss?.maxHealth ?? 1,
       coinsSession: this.sessionCoins,
@@ -1645,12 +1745,12 @@ export class PhaserGameScene extends Phaser.Scene {
       keys: save.keys,
       abilityStates: save.equippedAbilities.map((id) => ({
         id,
-        name: ABILITIES_CATALOG[id].name,
+        name: t.catalog.abilities[id]?.name ?? ABILITIES_CATALOG[id].name,
         cooldownRemaining: Number(this.abilityCooldowns[id].toFixed(1)),
         cooldownTotal: ABILITIES_CATALOG[id].cooldown,
       })),
       compassAngleRad,
-      compassLabel: boss ? 'BOSS' : 'OBJECTIVE',
+      compassLabel: boss ? t.hud.boss : t.hud.objective,
       compassDistancePx,
       nearbyInteractPrompt,
       activeEventText: null,

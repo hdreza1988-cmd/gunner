@@ -4,6 +4,7 @@ import { CombatHUD } from './components/CombatHUD';
 import { MobileControls } from './components/MobileControls';
 import { MissionsModal } from './components/MissionsModal';
 import { OnlineModal } from './components/OnlineModal';
+import { PortraitFallback } from './components/PortraitFallback';
 import { SettingsModal } from './components/SettingsModal';
 import { StageResultsModal } from './components/StageResultsModal';
 import { StoreModal } from './components/StoreModal';
@@ -15,6 +16,7 @@ import { StorePackage } from './data/packages';
 import { WEAPONS_CATALOG, WEAPON_UPGRADE_LABELS, createInitialOwnedWeapon, getWeaponUpgradeCost } from './data/weapons';
 import { GameBridge, PhaserGameScene } from './game/PhaserGameScene';
 import { PhaserHost } from './game/PhaserHost';
+import { applyDocumentLocale, detectDeviceLanguage, getTranslations } from './i18n';
 import { audioSystem } from './systems/audioSystem';
 import { loadSaveData, persistSaveData, resetSaveData } from './systems/persistence';
 import {
@@ -25,6 +27,7 @@ import {
   GameSettings,
   HudSnapshot,
   KeyType,
+  LanguageCode,
   MissionMetric,
   Rarity,
   SaveData,
@@ -61,13 +64,22 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    const initialLang = detectDeviceLanguage();
+    applyDocumentLocale(initialLang);
     loadSaveData().then((loaded) => {
       saveRef.current = loaded;
       setSave(loaded);
       setSelectedStage(loaded.currentStage);
       audioSystem.updateSettings(loaded.settings);
+      applyDocumentLocale(loaded.settings.language);
     });
   }, []);
+
+  useEffect(() => {
+    if (save?.settings.language) {
+      applyDocumentLocale(save.settings.language);
+    }
+  }, [save?.settings.language]);
 
   const commitSave = useCallback((updater: (prev: SaveData) => SaveData) => {
     setSave((prev) => {
@@ -233,15 +245,22 @@ export default function App() {
   );
 
   if (!save) {
+    const initLang = detectDeviceLanguage();
+    const initT = getTranslations(initLang);
     return (
-      <div className="w-full h-full bg-[#0B0E11] flex items-center justify-center text-stone-300 text-sm">
-        Initializing Military Survival...
+      <div dir={initT.meta.dir} className="w-full h-full bg-[#0B0E11] flex items-center justify-center text-stone-300 text-sm">
+        <PortraitFallback language={initLang} />
+        {initT.common.initializing}
       </div>
     );
   }
 
+  const t = getTranslations(save.settings.language);
+
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#0B0E11]">
+    <div dir={t.meta.dir} className="relative w-full h-full overflow-hidden bg-[#0B0E11]">
+      <PortraitFallback language={save.settings.language} />
+
       {screen === 'TITLE_MENU' && (
         <TitleScreen
           save={save}
@@ -251,6 +270,13 @@ export default function App() {
           onOpenPanel={(panel) => {
             audioSystem.playUiClick();
             setActivePanel(panel);
+          }}
+          onChangeLanguage={(language: LanguageCode) => {
+            audioSystem.playUiClick();
+            commitSave((prev) => ({
+              ...prev,
+              settings: { ...prev.settings, language },
+            }));
           }}
         />
       )}
@@ -301,6 +327,7 @@ export default function App() {
           {/* Checkpoint Temp Upgrade Modal */}
           {checkpointOptions && (
             <TempUpgradeModal
+              language={save.settings.language}
               options={checkpointOptions}
               onSelect={(opt) => {
                 setCheckpointOptions(null);
@@ -311,9 +338,9 @@ export default function App() {
 
           {/* Pause Overlay */}
           {screen === 'PAUSED' && !activePanel && (
-            <div className="fixed inset-0 z-30 bg-black/75 flex items-center justify-center p-4">
+            <div className="fixed inset-0 z-30 bg-black/75 flex items-center justify-center p-4 safe-area-overlay">
               <div className="w-full max-w-sm bg-[#14191F] border border-stone-700 rounded-md p-6 space-y-4">
-                <h2 className="font-display text-2xl font-bold text-stone-100 text-center">MISSION PAUSED</h2>
+                <h2 className="font-display text-2xl font-bold text-stone-100 text-center">{t.pause.title}</h2>
                 <div className="space-y-2.5">
                   <button
                     type="button"
@@ -323,21 +350,21 @@ export default function App() {
                     }}
                     className="w-full py-2.5 rounded bg-amber-600 hover:bg-amber-500 text-stone-950 font-bold text-sm cursor-pointer"
                   >
-                    Resume Mission
+                    {t.pause.resume}
                   </button>
                   <button
                     type="button"
                     onClick={() => setActivePanel('armory')}
                     className="w-full py-2.5 rounded bg-stone-800 hover:bg-stone-700 text-stone-100 font-semibold text-sm cursor-pointer"
                   >
-                    Armory & Equipment
+                    {t.pause.armory}
                   </button>
                   <button
                     type="button"
                     onClick={() => setActivePanel('settings')}
                     className="w-full py-2.5 rounded bg-stone-800 hover:bg-stone-700 text-stone-100 font-semibold text-sm cursor-pointer"
                   >
-                    Settings & Controls
+                    {t.pause.settings}
                   </button>
                   <button
                     type="button"
@@ -347,7 +374,7 @@ export default function App() {
                     }}
                     className="w-full py-2.5 rounded bg-red-950/70 hover:bg-red-900 border border-red-800 text-red-200 font-semibold text-sm cursor-pointer"
                   >
-                    Abort to Command Base
+                    {t.pause.abort}
                   </button>
                 </div>
               </div>
@@ -357,6 +384,7 @@ export default function App() {
           {/* Stage Results */}
           {screen === 'STAGE_RESULTS' && stageResult && (
             <StageResultsModal
+              language={save.settings.language}
               result={stageResult}
               onContinueNext={() => {
                 const next = stageResult.stageNumber + 1;
@@ -550,11 +578,12 @@ export default function App() {
           }}
           onBuyPackage={(pkg: StorePackage) => {
             if (!saveRef.current || saveRef.current.gems < pkg.gemCost) return null;
+            const loc = getTranslations(saveRef.current.settings.language);
             const created: EquipmentItem[] = [];
-            let summary = `${pkg.materialsBonus} Materials`;
+            let summary = `${pkg.materialsBonus} ${loc.common.materials}`;
 
             if (pkg.rewardType === 'coins' && pkg.coinAmount) {
-              summary = `+${pkg.coinAmount.toLocaleString()} Coins & +${pkg.materialsBonus} Materials`;
+              summary = `+${pkg.coinAmount.toLocaleString()} ${loc.common.coins} · +${pkg.materialsBonus} ${loc.common.materials}`;
               commitSave((prev) => ({
                 ...prev,
                 gems: prev.gems - pkg.gemCost,
@@ -565,7 +594,7 @@ export default function App() {
               return { summary, items: [] };
             }
 
-            const normalTemplates = EQUIPMENT_TEMPLATES.filter((t) => !t.ruinExclusive);
+            const normalTemplates = EQUIPMENT_TEMPLATES.filter((e) => !e.ruinExclusive);
             const count = pkg.rewardType === 'equipment_crate' ? 2 : pkg.rewardType === 'set_crate' ? 3 : 1;
             const setChoices = ['assault', 'recon', 'heavy'] as const;
             const pickedSet = setChoices[Math.floor(Math.random() * setChoices.length)];
@@ -574,7 +603,7 @@ export default function App() {
               const rarity = rollRarity(pkg.rarityWeights);
               const pool =
                 pkg.rewardType === 'set_crate'
-                  ? normalTemplates.filter((t) => t.setId === pickedSet)
+                  ? normalTemplates.filter((e) => e.setId === pickedSet)
                   : pkg.rewardType === 'special_crate'
                     ? EQUIPMENT_TEMPLATES
                     : normalTemplates;
@@ -586,7 +615,9 @@ export default function App() {
             if (pkg.rewardType === 'elite_crate') bonusKey = 'vault';
             if (pkg.rewardType === 'special_crate') bonusKey = 'classified';
 
-            summary = `${created.length} Equipment Piece(s) + ${pkg.materialsBonus} Materials${bonusKey ? ` + 1 ${bonusKey} Key` : ''}`;
+            summary = `${created.length}× · +${pkg.materialsBonus} ${loc.common.materials}${
+              bonusKey ? ` · +1 ${loc.enums.keys[bonusKey]}` : ''
+            }`;
             commitSave((prev) => {
               const nextKeys = { ...prev.keys };
               if (bonusKey) nextKeys[bonusKey] = (nextKeys[bonusKey] ?? 0) + 1;
@@ -647,6 +678,7 @@ export default function App() {
           onClose={() => setActivePanel(null)}
           onUpdateSettings={(nextSettings: GameSettings) => {
             commitSave((prev) => ({ ...prev, settings: nextSettings }));
+            window.setTimeout(() => sceneRef.current?.refreshPlayerAppearanceAndStats(), 0);
           }}
           onUpdateCallsign={(callsign) => {
             audioSystem.playUiClick();
