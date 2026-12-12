@@ -1,5 +1,11 @@
 import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth } from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
+import {
+  GoogleAuthProvider,
+  getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, initializeFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -17,7 +23,11 @@ export const db =
         firebaseConfig.firestoreDatabaseId
       )
     : getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+export const auth = Capacitor.isNativePlatform()
+  ? initializeAuth(app, {
+      persistence: indexedDBLocalPersistence,
+    })
+  : getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
 export enum OperationType {

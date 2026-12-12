@@ -1,4 +1,12 @@
-import { User, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  User,
+  signInWithCredential,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import {
   Timestamp,
   collection,
@@ -78,6 +86,23 @@ function buildMetrics(save: SaveData) {
 }
 
 export async function signInWithGoogleAccount(): Promise<User> {
+  if (Capacitor.getPlatform() === 'android') {
+    const result = await FirebaseAuthentication.signInWithGoogle({
+      useCredentialManager: true,
+    });
+
+    const idToken = result.credential?.idToken;
+
+    if (!idToken) {
+      throw new Error('Google Sign-In did not return an ID token.');
+    }
+
+    const credential = GoogleAuthProvider.credential(idToken);
+    const userCredential = await signInWithCredential(auth, credential);
+
+    return userCredential.user;
+  }
+
   const cred = await signInWithPopup(auth, googleProvider);
   return cred.user;
 }
