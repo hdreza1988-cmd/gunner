@@ -177,11 +177,11 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
       {/* Mode C: Subtle transient origin feedback ONLY while dragging */}
       {mode === 'touch_to_move' && touchMoveOrigin && (
         <div
-          className="pointer-events-none fixed w-20 h-20 -ml-10 -mt-10 rounded-full border border-stone-300/35 flex items-center justify-center"
+          className="pointer-events-none fixed w-20 h-20 -ml-10 -mt-10 rounded-full border-2 border-cyan-300/45 flex items-center justify-center"
           style={{ left: touchMoveOrigin.x, top: touchMoveOrigin.y }}
         >
           <div
-            className="w-8 h-8 rounded-full bg-amber-500/45 border border-amber-400/70"
+            className="w-8 h-8 rounded-full bg-cyan-400/50 border-2 border-cyan-300/80"
             style={{ transform: `translate(${touchMoveKnob.dx}px, ${touchMoveKnob.dy}px)` }}
           />
         </div>
@@ -200,10 +200,10 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
             opacity: effOpacity,
             transform: `translate(-50%, -50%) scale(${effScale})`,
           }}
-          className="pointer-events-auto fixed w-28 h-28 rounded-full border-2 border-stone-500/60 bg-stone-950/55 flex items-center justify-center touch-none"
+          className="pointer-events-auto fixed w-28 h-28 rounded-full border-2 border-cyan-400/70 bg-[#091326]/65 flex items-center justify-center touch-none shadow-lg"
         >
           <div
-            className="w-12 h-12 rounded-full bg-stone-300/80 border border-stone-100 shadow"
+            className="w-12 h-12 rounded-full bg-cyan-300/85 border-2 border-slate-950 shadow"
             style={{ transform: `translate(${joyKnob.dx}px, ${joyKnob.dy}px)` }}
           />
         </div>
@@ -242,7 +242,7 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
           opacity: effOpacity,
           transform: `translate(-50%, -50%) scale(${effScale})`,
         }}
-        className="pointer-events-auto fixed w-20 h-20 rounded-full border-2 border-amber-500 bg-amber-600/85 active:bg-red-600/90 text-stone-950 flex flex-col items-center justify-center shadow-lg touch-none cursor-pointer"
+        className="pointer-events-auto fixed w-20 h-20 rounded-full border-2 border-slate-950 bg-cyan-400/90 active:bg-emerald-400 text-slate-950 flex flex-col items-center justify-center shadow-[0_4px_0_#083344] touch-none cursor-pointer"
         aria-label={t.hud.fireLabel}
       >
         <Crosshair className="w-6 h-6" />

@@ -1,6 +1,7 @@
 import {
   AbilityId,
   BiomeType,
+  BuildingType,
   CharacterUpgradeKey,
   EquipmentSetId,
   EquipmentSlot,
@@ -88,6 +89,12 @@ export interface TranslationBundle {
     activeEventAmbush: string;
     activeEventRescue: string;
     activeEventWarehouse: string;
+    enterBuildingPrompt: string;
+    exitBuildingPrompt: string;
+    collectContainerPrompt: string;
+    exitBuildingLabel: string;
+    buildingClearedLabel: string;
+    insideBuildingTag: string;
   };
   pause: {
     title: string;
@@ -198,6 +205,30 @@ export interface TranslationBundle {
     claimBtn: string;
     periods: Record<MissionPeriod, string>;
   };
+  profile: {
+    title: string;
+    avatarTitle: string;
+    identityTitle: string;
+    callsignLabel: string;
+    saveCallsign: string;
+    accountTitle: string;
+    signedInAs: string;
+    guestMode: string;
+    signInGoogle: string;
+    signOutBtn: string;
+    syncNowBtn: string;
+    syncing: string;
+    cloudSynced: string;
+    cloudPrompt: string;
+    powerMetricsTitle: string;
+    overallPower: string;
+    attackPower: string;
+    defensePower: string;
+    strikePower: string;
+    detailedStatsTitle: string;
+    careerTitle: string;
+    playerIdLabel: string;
+  };
   records: {
     title: string;
     highestStage: string;
@@ -211,9 +242,42 @@ export interface TranslationBundle {
     cloudTitle: string;
     cloudDesc: string;
     setsSupported: string;
+    leaderboardTitle: string;
+    leaderboardSub: string;
+    refreshBtn: string;
+    loading: string;
+    empty: string;
+    error: string;
+    rankCol: string;
+    playerCol: string;
+    sectorCol: string;
+    powerCol: string;
+    scoreCol: string;
+    sortByScore: string;
+    sortBySector: string;
+    sortByPower: string;
+    tabTotalPower: string;
+    tabStageProgress: string;
+    tabAttackPower: string;
+    yourRankLabel: string;
+    unrankedLabel: string;
+    attackCol: string;
+    playerDetailsTitle: string;
+    combatPowerOverview: string;
+    stageProgressLabel: string;
+    stageUnitLabel: string;
+    clickRowHint: string;
+    youBadge: string;
+    guestBanner: string;
   };
   settings: {
     title: string;
+    tabLanguage: string;
+    tabControls: string;
+    tabGraphics: string;
+    tabAudioData: string;
+    searchLanguagePlaceholder: string;
+    selectLanguageLabel: string;
     languageTitle: string;
     languageDesc: string;
     autoDetected: string;
@@ -249,6 +313,7 @@ export interface TranslationBundle {
     volEnv: string;
     volUi: string;
     volMusic: string;
+    dataTitle: string;
     saveCallsign: string;
     exportJson: string;
     resetSave: string;
@@ -274,6 +339,8 @@ export interface TranslationBundle {
     rescueStarted: string;
     warehouseCacheOpened: string;
     eventHoldZone: string;
+    enteredBuilding: string;
+    buildingLootCollected: string;
   };
   enums: {
     rarities: Record<Rarity, string>;
@@ -298,6 +365,7 @@ export interface TranslationBundle {
     packages: Record<string, { name: string; category: string; desc: string; guaranteed: string }>;
     packageOdds: Record<string, string>;
     ruinNames: Record<KeyType, string[]>;
+    buildingNames: Record<BuildingType, string[]>;
     eventTitles: Record<'supply_drop' | 'ambush' | 'survivor_rescue' | 'equipment_warehouse', string>;
   };
 }

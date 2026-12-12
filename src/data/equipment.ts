@@ -326,7 +326,7 @@ export const EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
     name: 'Titan-X Classified Exo-Vest',
     slot: 'vest',
     setId: 'heavy',
-    description: 'Prototype composite exo-plate recovered from underground military vaults.',
+    description: 'Prototype composite exo-plate recovered from subterranean xeno vaults.',
     baseStats: { armor: 28, maxHealth: 65, damageReduction: 0.09, attackDamagePct: 0.06 },
     purchaseCostCoins: 0,
     ruinExclusive: true,

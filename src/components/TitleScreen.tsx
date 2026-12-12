@@ -1,34 +1,88 @@
-import { ChevronLeft, ChevronRight, Crosshair, Globe, Languages, Package, Settings, Shield, Target } from 'lucide-react';
-import { useEffect } from 'react';
+import { ChevronLeft, ChevronRight, Crosshair, Globe, Package, Settings, Shield, Target } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { getAvatarOption } from '../data/avatars';
+import { StorePackage } from '../data/packages';
 import { getStageConfig } from '../data/stages';
 import { WEAPONS_CATALOG } from '../data/weapons';
-import { SUPPORTED_LANGUAGES, getLocalizedStageTitle, getTranslations } from '../i18n';
+import { getLocalizedStageTitle, getTranslations } from '../i18n';
+import { audioSystem } from '../systems/audioSystem';
 import { isMobileLikeViewport, tryLockLandscape } from '../systems/orientation';
 import { computePlayerStats } from '../systems/statCalculator';
-import { LanguageCode, SaveData } from '../types/game';
+import {
+  AbilityId,
+  CharacterUpgradeKey,
+  EquipmentItem,
+  GameSettings,
+  KeyType,
+  SaveData,
+  WeaponUpgradeKey,
+} from '../types/game';
+import { ArmoryModal } from './ArmoryModal';
+import { MissionsModal } from './MissionsModal';
+import { OnlineModal } from './OnlineModal';
+import { SettingsModal } from './SettingsModal';
+import { StoreModal } from './StoreModal';
+
+type MainTab = 'armory' | 'store' | 'missions' | 'online' | 'settings';
+
+export interface TitleArmoryActions {
+  onEquipItem: (item: EquipmentItem) => void;
+  onToggleLock: (instanceId: string) => void;
+  onSalvageItem: (instanceId: string) => void;
+  onFuseItems: (instanceIds: [string, string, string]) => void;
+  onEquipWeapon: (weaponId: string) => void;
+  onUpgradeWeapon: (weaponId: string, key: WeaponUpgradeKey) => void;
+  onUpgradeCharacter: (key: CharacterUpgradeKey) => void;
+  onUnlockAbility: (id: AbilityId) => void;
+  onUpgradeAbility: (id: AbilityId) => void;
+  onEquipAbility: (slot: 0 | 1, id: AbilityId) => void;
+}
+
+export interface TitleStoreActions {
+  onBuyWeapon: (weaponId: string) => void;
+  onBuyEquipment: (templateId: string) => void;
+  onBuyPackage: (pkg: StorePackage) => { summary: string; items: EquipmentItem[] } | null;
+  onBuyKey: (keyType: KeyType, gemCost: number) => void;
+}
+
+export interface TitleSettingsActions {
+  onUpdateSettings: (next: GameSettings) => void;
+  onResetSave: () => void;
+}
 
 interface TitleScreenProps {
   save: SaveData;
+  currentUid: string | null;
   selectedStage: number;
   onSelectStage: (stage: number) => void;
   onStartMission: () => void;
-  onOpenPanel: (panel: 'armory' | 'store' | 'missions' | 'online' | 'settings') => void;
-  onChangeLanguage: (lang: LanguageCode) => void;
+  onOpenPanel: (panel: 'profile' | 'armory' | 'store' | 'missions' | 'online' | 'settings') => void;
+  armoryActions: TitleArmoryActions;
+  storeActions: TitleStoreActions;
+  onClaimMission: (missionId: string) => void;
+  settingsActions: TitleSettingsActions;
 }
 
 export function TitleScreen({
   save,
+  currentUid,
   selectedStage,
   onSelectStage,
   onStartMission,
   onOpenPanel,
-  onChangeLanguage,
+  armoryActions,
+  storeActions,
+  onClaimMission,
+  settingsActions,
 }: TitleScreenProps) {
+  const [activeTab, setActiveTab] = useState<MainTab | null>(null);
+
   const lang = save.settings.language;
   const t = getTranslations(lang);
   const isRtl = t.meta.dir === 'rtl';
 
   const stats = computePlayerStats(save);
+  const avatar = getAvatarOption(save.avatarId);
   const stageCfg = getStageConfig(selectedStage);
   const stageTitle = getLocalizedStageTitle(lang, selectedStage);
   const biomeLabel = t.enums.biomes[stageCfg.biome] ?? stageCfg.biome;
@@ -57,225 +111,338 @@ export function TitleScreen({
     onStartMission();
   };
 
+  const handleSelectTab = (tabId: MainTab) => {
+    audioSystem.playUiClick();
+    setActiveTab((prev) => (prev === tabId ? null : tabId));
+  };
+
   const PrevIcon = isRtl ? ChevronRight : ChevronLeft;
   const NextIcon = isRtl ? ChevronLeft : ChevronRight;
+
+  const verticalTabs: Array<{
+    id: MainTab;
+    label: string;
+    icon: typeof Shield;
+    accentClass: string;
+    activeClass: string;
+    badge?: number;
+  }> = [
+    {
+      id: 'armory',
+      label: t.title.navArmory,
+      icon: Shield,
+      accentClass: 'text-cyan-400',
+      activeClass: 'bg-cyan-400 text-slate-950 border-cyan-300 shadow-[0_2px_0_#083344]',
+    },
+    {
+      id: 'store',
+      label: t.title.navStore,
+      icon: Package,
+      accentClass: 'text-violet-400',
+      activeClass: 'bg-violet-400 text-slate-950 border-violet-200 shadow-[0_2px_0_#2e1065]',
+    },
+    {
+      id: 'missions',
+      label: t.title.navMissions,
+      icon: Target,
+      accentClass: 'text-emerald-400',
+      activeClass: 'bg-emerald-400 text-slate-950 border-emerald-200 shadow-[0_2px_0_#064e3b]',
+      badge: unclaimedMissions > 0 ? unclaimedMissions : undefined,
+    },
+    {
+      id: 'online',
+      label: t.title.navRecords,
+      icon: Globe,
+      accentClass: 'text-sky-300',
+      activeClass: 'bg-sky-400 text-slate-950 border-sky-200 shadow-[0_2px_0_#0c4a6e]',
+    },
+    {
+      id: 'settings',
+      label: t.title.navSettings,
+      icon: Settings,
+      accentClass: 'text-slate-300',
+      activeClass: 'bg-slate-200 text-slate-950 border-white shadow-[0_2px_0_#1e293b]',
+    },
+  ];
 
   return (
     <div
       dir={t.meta.dir}
-      className="relative w-full h-full overflow-hidden bg-[#0B0E11] flex flex-col justify-between safe-area-overlay"
+      className="relative w-full h-full overflow-hidden bg-[#091326] flex flex-col justify-between safe-area-overlay"
     >
-      {/* Cinematic Key Art Backdrop */}
+      {/* Cartoon Sci-Fi Key Art Backdrop */}
       <img
-        src="/src/assets/images/military_title_backdrop_1796998172269.jpg"
-        alt="Abandoned military perimeter at dusk"
+        src="/assets/scifi/vfx/title_backdrop.jpg"
+        alt="Alien world perimeter with neon outpost and glowing spores"
         referrerPolicy="no-referrer"
-        className="absolute inset-0 w-full h-full object-cover object-right opacity-85 pointer-events-none"
+        className="absolute inset-0 w-full h-full object-cover object-right opacity-80 pointer-events-none"
       />
       <div
         className={`absolute inset-0 pointer-events-none ${
           isRtl
-            ? 'bg-gradient-to-l from-[#0B0E11] via-[#0B0E11]/88 to-transparent'
-            : 'bg-gradient-to-r from-[#0B0E11] via-[#0B0E11]/88 to-transparent'
+            ? 'bg-gradient-to-l from-[#091326] via-[#091326]/90 to-[#091326]/45'
+            : 'bg-gradient-to-r from-[#091326] via-[#091326]/90 to-[#091326]/45'
         }`}
       />
-      <div className="absolute inset-0 bg-gradient-to-t from-[#0B0E11]/92 via-transparent to-[#0B0E11]/60 pointer-events-none" />
+      <div className="absolute inset-0 bg-gradient-to-t from-[#091326]/95 via-transparent to-[#091326]/70 pointer-events-none" />
 
-      {/* Top Resource & Operator Strip */}
-      <header className="relative z-10 flex items-center justify-between gap-2 px-2 sm:px-6 pt-1 sm:pt-3 pb-1 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      {/* Top Resource & Clickable Commander Avatar Strip */}
+      <header className="relative z-10 flex items-center justify-between gap-2 px-2 sm:px-6 pt-1 sm:pt-2.5 pb-1 shrink-0">
+        <button
+          type="button"
+          onClick={() => onOpenPanel('profile')}
+          aria-label={t.profile.title}
+          className="group flex items-center gap-2.5 min-w-0 text-start rounded-xl px-1.5 py-1 -ms-1.5 bg-[#101d36]/75 hover:bg-[#16284a]/90 border border-cyan-500/30 hover:border-cyan-400/80 transition-colors cursor-pointer"
+        >
           <img
-            src="/src/assets/images/operator_portrait_1796998171525.jpg"
-            alt="Operator portrait"
+            src={avatar.src}
+            alt={save.callsign}
             referrerPolicy="no-referrer"
-            className="w-8 h-8 sm:w-10 sm:h-10 rounded object-cover border border-stone-700/70 shrink-0"
+            className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg object-cover border-2 border-cyan-400/85 group-hover:border-cyan-300 shadow-md shadow-cyan-950/60 shrink-0 bg-[#101d36]"
           />
-          <div className="min-w-0">
-            <div className="text-xs sm:text-sm font-semibold text-stone-100 tracking-wide truncate">{save.callsign}</div>
-            <div className="text-[11px] sm:text-xs text-stone-400 tabular-nums truncate">
+          <div className="min-w-0 pe-1">
+            <div className="text-xs sm:text-sm font-bold text-slate-100 group-hover:text-cyan-200 tracking-wide truncate transition-colors">
+              {save.callsign}
+            </div>
+            <div className="text-[11px] sm:text-xs text-cyan-300/85 tabular-nums truncate">
               {t.common.power} {stats.totalPower} <span aria-hidden="true">·</span> {t.title.bestStageLabel} {save.highestCompletedStage}
             </div>
           </div>
-        </div>
+        </button>
 
-        <div className="flex items-center gap-2.5 sm:gap-4 text-xs sm:text-sm font-mono-num text-stone-200 shrink-0">
-          <div>
-            <span className="text-stone-400 text-[10px] sm:text-xs me-1 font-sans">{t.common.coins}</span>
-            <span className="text-amber-400 font-semibold">{save.coins.toLocaleString()}</span>
+        <div className="flex items-center gap-2 sm:gap-3.5 text-xs sm:text-sm font-mono-num text-slate-200 shrink-0">
+          <div className="bg-[#101d36]/85 border border-cyan-500/35 rounded-lg px-2 py-0.5 sm:px-2.5 sm:py-1">
+            <span className="text-slate-400 text-[10px] sm:text-xs me-1 font-sans">{t.common.coins}</span>
+            <span className="text-amber-400 font-bold">{save.coins.toLocaleString()}</span>
           </div>
-          <div>
-            <span className="text-stone-400 text-[10px] sm:text-xs me-1 font-sans">{t.common.gems}</span>
-            <span className="text-sky-400 font-semibold">{save.gems.toLocaleString()}</span>
+          <div className="bg-[#101d36]/85 border border-cyan-500/35 rounded-lg px-2 py-0.5 sm:px-2.5 sm:py-1">
+            <span className="text-slate-400 text-[10px] sm:text-xs me-1 font-sans">{t.common.gems}</span>
+            <span className="text-cyan-400 font-bold">{save.gems.toLocaleString()}</span>
           </div>
-          <div className="hidden md:block">
-            <span className="text-stone-400 text-xs me-1 font-sans">{t.common.score}</span>
-            <span className="text-emerald-400 font-semibold">{save.competitiveScore.toLocaleString()}</span>
+          <div className="hidden md:block bg-[#101d36]/85 border border-emerald-500/35 rounded-lg px-2.5 py-1">
+            <span className="text-slate-400 text-xs me-1 font-sans">{t.common.score}</span>
+            <span className="text-emerald-400 font-bold">{save.competitiveScore.toLocaleString()}</span>
           </div>
-
-          <label className="flex items-center gap-1 bg-[#14191F]/90 border border-stone-700/80 rounded px-2 py-1 text-[11px] font-sans text-stone-200">
-            <Languages className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <select
-              value={lang}
-              onChange={(e) => onChangeLanguage(e.target.value as LanguageCode)}
-              aria-label={t.settings.languageTitle}
-              className="bg-transparent text-stone-100 focus:outline-none cursor-pointer"
-            >
-              {SUPPORTED_LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code} className="bg-[#14191F] text-stone-100">
-                  {l.nativeName}
-                </option>
-              ))}
-            </select>
-          </label>
         </div>
       </header>
 
-      {/* Main Content: Adaptive Split on Mobile Landscape (no clipping under 460px height) + Classic Left Framing on Tall Desktop */}
-      <main className="relative z-10 flex-1 min-h-0 flex items-center px-2 sm:px-6 overflow-y-auto tactical-scroll">
-        <div className="w-full max-w-6xl mx-auto grid grid-cols-1 sm:grid-cols-12 [@media(min-height:660px)]:grid-cols-1 gap-3 sm:gap-5 items-center py-1">
-          {/* Brand Title & Tagline Column */}
-          <div className="sm:col-span-6 [@media(min-height:660px)]:max-w-lg space-y-1.5 sm:space-y-3">
-            {lang === 'en' ? (
-              <svg viewBox="0 0 460 112" className="w-full max-w-[230px] sm:max-w-[360px] h-auto" aria-label={t.common.appTitle}>
-                <g fill="none" stroke="#D97706" strokeWidth="1.5" opacity="0.85">
-                  <path d="M2 16 L2 2 L16 2" />
-                  <path d="M444 2 L458 2 L458 16" />
-                  <line x1="2" y1="102" x2="170" y2="102" stroke="#6B7A58" strokeWidth="2" />
-                </g>
-                <text x="6" y="52" fill="#F5F5F4" fontFamily="Oswald, sans-serif" fontWeight="700" fontSize="48" letterSpacing="4">
-                  MILITARY
-                </text>
-                <text x="6" y="96" fill="#D97706" fontFamily="Oswald, sans-serif" fontWeight="700" fontSize="42" letterSpacing="6">
-                  SURVIVAL
-                </text>
-              </svg>
-            ) : (
-              <div className="space-y-1.5">
-                <h1 className="font-display text-2xl sm:text-4xl lg:text-5xl font-bold text-amber-400 leading-tight">
-                  {t.common.appTitle}
-                </h1>
-                <div className="w-28 h-0.5 bg-[#6B7A58]" />
-              </div>
-            )}
-            <p className="text-[11px] sm:text-sm text-stone-300 leading-snug sm:leading-relaxed max-w-md line-clamp-2 sm:line-clamp-none">
-              {t.title.tagline}
-            </p>
+      {/* Main Content: Left Vertically Stacked Tabs + Compact Deploy, Right Contextual Pane */}
+      <main className="relative z-10 flex-1 min-h-0 flex gap-2.5 sm:gap-4 px-2 sm:px-6 py-1 sm:py-2 overflow-hidden">
+        {/* Left Navigation Column: Vertically Stacked Tabs + Compact Sector Deploy */}
+        <aside className="w-40 sm:w-52 md:w-60 shrink-0 h-full min-h-0 flex flex-col justify-between gap-2 overflow-y-auto tactical-scroll pe-0.5">
+          <div
+            role="tablist"
+            aria-orientation="vertical"
+            className="flex flex-col gap-1 sm:gap-1.5 shrink-0"
+          >
+            {verticalTabs.map((tab) => {
+              const Icon = tab.icon;
+              const isSelected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => handleSelectTab(tab.id)}
+                  className={`relative w-full min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border-2 text-xs sm:text-sm font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                    isSelected
+                      ? tab.activeClass
+                      : 'bg-[#101d36]/92 hover:bg-[#16284a] border-cyan-500/35 text-slate-100'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Icon className={`w-4 h-4 shrink-0 ${isSelected ? 'text-slate-950' : tab.accentClass}`} />
+                    <span className="truncate">{tab.label}</span>
+                  </span>
+                  {tab.badge !== undefined && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono-num font-bold shrink-0 ${
+                        isSelected ? 'bg-slate-950 text-emerald-300' : 'bg-emerald-400 text-slate-950'
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          {/* Stage Selector + Primary Deploy + 5-Action Navigation Column */}
-          <div className="sm:col-span-6 [@media(min-height:660px)]:max-w-md w-full space-y-2 sm:space-y-3">
-            <div className="bg-[#14191F]/92 border border-stone-800 rounded-md p-2.5 sm:p-4 space-y-2 sm:space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => onSelectStage(Math.max(1, selectedStage - 1))}
-                  disabled={selectedStage <= 1}
-                  className="p-1.5 sm:p-2 rounded bg-stone-900/90 border border-stone-700/70 text-stone-200 hover:border-amber-500/70 disabled:opacity-35 transition-colors cursor-pointer shrink-0"
-                  aria-label={`${t.title.stageLabel} -`}
-                >
-                  <PrevIcon className="w-4 h-4" />
-                </button>
+          {/* Compact Sector Switcher & Mission Launch Always Accessible */}
+          <div className="bg-[#101d36]/92 border-2 border-cyan-500/40 rounded-xl p-2 sm:p-2.5 space-y-1.5 sm:space-y-2 shrink-0">
+            <div className="flex items-center justify-between gap-1">
+              <button
+                type="button"
+                onClick={() => onSelectStage(Math.max(1, selectedStage - 1))}
+                disabled={selectedStage <= 1}
+                className="p-1.5 rounded-lg bg-[#091326] border border-cyan-500/40 text-slate-100 hover:border-cyan-400 disabled:opacity-35 cursor-pointer shrink-0"
+                aria-label={`${t.title.stageLabel} -`}
+              >
+                <PrevIcon className="w-3.5 h-3.5" />
+              </button>
 
-                <div className="text-center px-2 min-w-0 flex-1">
-                  <div className="text-[10px] sm:text-xs text-amber-400 font-medium tracking-wider truncate">
-                    {t.title.stageLabel} {stageCfg.stageNumber} <span aria-hidden="true">·</span> {biomeLabel}
-                  </div>
-                  <div className="text-xs sm:text-base font-semibold text-stone-100 truncate">{stageTitle}</div>
-                  <div className="text-[10px] sm:text-xs text-stone-400 tabular-nums mt-0.5 truncate">
-                    {t.title.limitLabel}{' '}
-                    <span dir="ltr">
-                      {String(Math.floor(stageCfg.timeLimitSeconds / 60)).padStart(2, '0')}:
-                      {String(stageCfg.timeLimitSeconds % 60).padStart(2, '0')}
-                    </span>{' '}
-                    <span aria-hidden="true">·</span> {t.title.bossLabel}: {bossName}
-                  </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab(null)}
+                className="min-w-0 flex-1 text-center cursor-pointer hover:opacity-90"
+              >
+                <div className="text-[10px] text-cyan-400 font-bold truncate">
+                  {t.title.stageLabel} {stageCfg.stageNumber}
                 </div>
+                <div className="text-[11px] sm:text-xs font-bold text-slate-100 truncate">{stageTitle}</div>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => onSelectStage(Math.min(save.highestCompletedStage + 1, selectedStage + 1))}
-                  disabled={selectedStage > save.highestCompletedStage}
-                  className="p-1.5 sm:p-2 rounded bg-stone-900/90 border border-stone-700/70 text-stone-200 hover:border-amber-500/70 disabled:opacity-35 transition-colors cursor-pointer shrink-0"
-                  aria-label={`${t.title.stageLabel} +`}
-                >
-                  <NextIcon className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between text-[11px] sm:text-xs text-stone-400 pt-1.5 border-t border-stone-800/80 gap-2">
-                <span className="truncate">
-                  {t.title.weaponLabel}: {weaponName}
-                </span>
-                <span className="tabular-nums shrink-0">
-                  {t.title.recPowerLabel} {stageCfg.recommendedPower}
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => onSelectStage(Math.min(save.highestCompletedStage + 1, selectedStage + 1))}
+                disabled={selectedStage > save.highestCompletedStage}
+                className="p-1.5 rounded-lg bg-[#091326] border border-cyan-500/40 text-slate-100 hover:border-cyan-400 disabled:opacity-35 cursor-pointer shrink-0"
+                aria-label={`${t.title.stageLabel} +`}
+              >
+                <NextIcon className="w-3.5 h-3.5" />
+              </button>
             </div>
 
             <button
               type="button"
               onClick={handleDeploy}
-              className="w-full py-2.5 sm:py-3.5 px-5 rounded-md bg-amber-600 hover:bg-amber-500 active:scale-[0.99] text-stone-950 font-display text-base sm:text-xl font-bold tracking-wider uppercase transition-all flex items-center justify-center gap-2 shadow-lg shadow-amber-950/40 cursor-pointer"
+              className="w-full py-2 sm:py-2.5 px-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 active:translate-y-0.5 text-slate-950 font-display text-sm sm:text-base font-bold tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 border-2 border-slate-950 shadow-[0_3px_0_#083344] cursor-pointer"
             >
-              <Crosshair className="w-4 h-4 sm:w-5 sm:h-5" />
-              <span>{t.title.deployBtn}</span>
+              <Crosshair className="w-4 h-4 shrink-0" />
+              <span className="truncate">{t.title.deployBtn}</span>
             </button>
-
-            <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                onClick={() => onOpenPanel('armory')}
-                className="py-1.5 sm:py-2.5 px-1 sm:px-2 rounded bg-[#14191F]/92 hover:bg-stone-800 border border-stone-700/70 text-stone-200 text-[10px] sm:text-xs font-medium flex flex-col items-center gap-0.5 sm:gap-1 transition-colors cursor-pointer"
-              >
-                <Shield className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400" />
-                <span className="truncate max-w-full">{t.title.navArmory}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenPanel('store')}
-                className="py-1.5 sm:py-2.5 px-1 sm:px-2 rounded bg-[#14191F]/92 hover:bg-stone-800 border border-stone-700/70 text-stone-200 text-[10px] sm:text-xs font-medium flex flex-col items-center gap-0.5 sm:gap-1 transition-colors cursor-pointer"
-              >
-                <Package className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-400" />
-                <span className="truncate max-w-full">{t.title.navStore}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenPanel('missions')}
-                className="relative py-1.5 sm:py-2.5 px-1 sm:px-2 rounded bg-[#14191F]/92 hover:bg-stone-800 border border-stone-700/70 text-stone-200 text-[10px] sm:text-xs font-medium flex flex-col items-center gap-0.5 sm:gap-1 transition-colors cursor-pointer"
-              >
-                <Target className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400" />
-                <span className="truncate max-w-full">{t.title.navMissions}</span>
-                {unclaimedMissions > 0 && (
-                  <span className="absolute -top-1.5 -end-1 w-4 h-4 rounded-full bg-amber-500 text-stone-950 text-[10px] font-bold flex items-center justify-center tabular-nums">
-                    {unclaimedMissions}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenPanel('online')}
-                className="py-1.5 sm:py-2.5 px-1 sm:px-2 rounded bg-[#14191F]/92 hover:bg-stone-800 border border-stone-700/70 text-stone-200 text-[10px] sm:text-xs font-medium flex flex-col items-center gap-0.5 sm:gap-1 transition-colors cursor-pointer"
-              >
-                <Globe className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-stone-300" />
-                <span className="truncate max-w-full">{t.title.navRecords}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenPanel('settings')}
-                className="py-1.5 sm:py-2.5 px-1 sm:px-2 rounded bg-[#14191F]/92 hover:bg-stone-800 border border-stone-700/70 text-stone-200 text-[10px] sm:text-xs font-medium flex flex-col items-center gap-0.5 sm:gap-1 transition-colors cursor-pointer"
-              >
-                <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-stone-300" />
-                <span className="truncate max-w-full">{t.title.navSettings}</span>
-              </button>
-            </div>
           </div>
-        </div>
+        </aside>
+
+        {/* Right Content Pane: Active Tab Info or Default Mission Overview */}
+        <section className="flex-1 min-w-0 h-full min-h-0 flex flex-col overflow-hidden">
+          {activeTab === 'armory' && (
+            <ArmoryModal
+              embedded
+              save={save}
+              {...armoryActions}
+            />
+          )}
+
+          {activeTab === 'store' && (
+            <StoreModal
+              embedded
+              save={save}
+              {...storeActions}
+            />
+          )}
+
+          {activeTab === 'missions' && (
+            <MissionsModal
+              embedded
+              save={save}
+              onClaimMission={onClaimMission}
+            />
+          )}
+
+          {activeTab === 'online' && (
+            <OnlineModal
+              embedded
+              save={save}
+              currentUid={currentUid}
+              onOpenProfile={() => onOpenPanel('profile')}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsModal
+              embedded
+              save={save}
+              {...settingsActions}
+            />
+          )}
+
+          {activeTab === null && (
+            <div className="w-full h-full flex flex-col justify-center overflow-y-auto tactical-scroll px-1 sm:px-4">
+              <div className="max-w-2xl space-y-2.5 sm:space-y-4">
+                {lang === 'en' ? (
+                  <svg viewBox="0 0 460 116" className="w-full max-w-[230px] sm:max-w-[360px] h-auto drop-shadow-[0_4px_12px_rgba(34,211,238,0.28)]" aria-label={t.common.appTitle}>
+                    <g fill="none" strokeWidth="2.5">
+                      <path d="M4 18 L4 4 L22 4" stroke="#22D3EE" />
+                      <path d="M438 4 L456 4 L456 18" stroke="#A78BFA" />
+                      <line x1="4" y1="108" x2="210" y2="108" stroke="#34D399" strokeWidth="3" strokeLinecap="round" />
+                      <circle cx="222" cy="108" r="4" fill="#22D3EE" stroke="#07101F" strokeWidth="2" />
+                    </g>
+                    <text
+                      x="8"
+                      y="54"
+                      fill="#22D3EE"
+                      stroke="#07101F"
+                      strokeWidth="6"
+                      paintOrder="stroke"
+                      fontFamily="Oswald, sans-serif"
+                      fontWeight="700"
+                      fontSize="50"
+                      letterSpacing="5"
+                    >
+                      XENO
+                    </text>
+                    <text
+                      x="8"
+                      y="98"
+                      fill="#34D399"
+                      stroke="#07101F"
+                      strokeWidth="6"
+                      paintOrder="stroke"
+                      fontFamily="Oswald, sans-serif"
+                      fontWeight="700"
+                      fontSize="43"
+                      letterSpacing="6"
+                    >
+                      SURVIVAL
+                    </text>
+                  </svg>
+                ) : (
+                  <div className="space-y-1.5">
+                    <h1 className="font-display text-2xl sm:text-4xl lg:text-5xl font-bold text-cyan-400 drop-shadow-[0_3px_0_#07101f] leading-tight">
+                      {t.common.appTitle}
+                    </h1>
+                    <div className="w-32 h-1 rounded-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-violet-400" />
+                  </div>
+                )}
+
+                <p className="text-xs sm:text-sm text-slate-200 leading-snug sm:leading-relaxed max-w-lg">
+                  {t.title.tagline}
+                </p>
+
+                <div className="bg-[#101d36]/88 border-2 border-cyan-500/40 rounded-xl p-3 sm:p-4 max-w-lg space-y-2 shadow-xl shadow-slate-950/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-cyan-400 tracking-wide">
+                      {t.title.stageLabel} {stageCfg.stageNumber} <span aria-hidden="true">·</span> {biomeLabel}
+                    </span>
+                    <span className="text-xs font-mono-num text-slate-300 tabular-nums" dir="ltr">
+                      {String(Math.floor(stageCfg.timeLimitSeconds / 60)).padStart(2, '0')}:
+                      {String(stageCfg.timeLimitSeconds % 60).padStart(2, '0')}
+                    </span>
+                  </div>
+                  <div className="text-sm sm:text-lg font-bold text-slate-100">{stageTitle}</div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300 pt-1 border-t border-cyan-500/20">
+                    <span>
+                      {t.title.bossLabel}: <strong className="text-rose-300">{bossName}</strong>
+                    </span>
+                    <span>
+                      {t.title.weaponLabel}: <strong className="text-cyan-200">{weaponName}</strong>
+                    </span>
+                    <span className="tabular-nums text-emerald-300 font-semibold">
+                      {t.title.recPowerLabel} {stageCfg.recommendedPower}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
       </main>
 
       {/* Single flat control-hint line */}
-      <footer className="relative z-10 px-2 sm:px-6 py-1 sm:py-2 text-[10px] sm:text-xs text-stone-400 flex items-center justify-between gap-3 shrink-0">
+      <footer className="relative z-10 px-2 sm:px-6 py-1 sm:py-1.5 text-[10px] sm:text-xs text-slate-300 flex items-center justify-between gap-3 shrink-0">
         <span className="truncate">{t.title.controlsHint}</span>
-        <span className="hidden md:inline tabular-nums shrink-0">ID {save.playerId}</span>
       </footer>
     </div>
   );

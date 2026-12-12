@@ -178,6 +178,20 @@ export interface RuinData {
   discovered: boolean;
 }
 
+export type BuildingType = 'research_pod' | 'colony_lab' | 'cryo_bunker';
+
+export interface BuildingData {
+  id: string;
+  chunkKey: string;
+  x: number;
+  y: number;
+  doorX: number;
+  doorY: number;
+  buildingType: BuildingType;
+  nameIndex: number;
+  cleared: boolean;
+}
+
 export interface WorldEventData {
   id: string;
   type: 'supply_drop' | 'ambush' | 'survivor_rescue' | 'equipment_warehouse';
@@ -204,7 +218,31 @@ export interface MobileLayoutConfig {
   swapped: boolean;
 }
 
-export type LanguageCode = 'en' | 'fa' | 'ar' | 'tr' | 'es' | 'ru';
+export type LanguageCode =
+  | 'en'
+  | 'fa'
+  | 'ar'
+  | 'tr'
+  | 'es'
+  | 'ru'
+  | 'fr'
+  | 'de'
+  | 'pt'
+  | 'it'
+  | 'zh'
+  | 'ja'
+  | 'ko'
+  | 'hi'
+  | 'ur'
+  | 'id'
+  | 'vi'
+  | 'th'
+  | 'pl'
+  | 'nl'
+  | 'uk'
+  | 'he'
+  | 'sv'
+  | 'bn';
 
 export interface GameSettings {
   language: LanguageCode;
@@ -315,6 +353,9 @@ export interface ComputedPlayerStats {
   detectionRange: number;
   weaponPower: number;
   equipmentPower: number;
+  attackPower: number;
+  defensePower: number;
+  strikePower: number;
   totalPower: number;
   activeSets: Array<{
     setId: EquipmentSetId;
@@ -328,6 +369,7 @@ export interface ComputedPlayerStats {
 export interface SaveData {
   playerId: string;
   callsign: string;
+  avatarId: string;
   worldSeed: number;
   currentStage: number;
   highestCompletedStage: number;
@@ -347,6 +389,8 @@ export interface SaveData {
   openedRuins: string[];
   discoveredRuins: string[];
   completedWorldEvents: string[];
+  lootedBuildingContainers: string[];
+  clearedBuildings: string[];
   missionsCycleKeys: Record<MissionPeriod, string>;
   missions: MissionProgressItem[];
   records: {
@@ -398,6 +442,11 @@ export interface HudSnapshot {
   compassDistancePx: number;
   nearbyInteractPrompt: string | null;
   activeEventText: string | null;
+  insideBuilding: {
+    name: string;
+    chestsRemaining: number;
+    totalChests: number;
+  } | null;
   minimap: {
     playerX: number;
     playerY: number;
@@ -407,5 +456,22 @@ export interface HudSnapshot {
     enemies: Array<{ x: number; y: number; isElite: boolean; isBoss: boolean; isKeyCarrier: boolean }>;
     ruins: Array<{ x: number; y: number; opened: boolean; discovered: boolean; type: KeyType }>;
     events: Array<{ x: number; y: number; type: string }>;
+    buildings: Array<{ x: number; y: number; cleared: boolean }>;
   };
+}
+
+export interface LeaderboardEntry {
+  uid: string;
+  callsign: string;
+  avatarId: string;
+  isPublic: boolean;
+  competitiveScore: number;
+  highestCompletedStage: number;
+  overallPower: number;
+  attackPower: number;
+  defensePower: number;
+  strikePower: number;
+  totalKills: number;
+  totalBossesDefeated: number;
+  updatedAtMs: number;
 }

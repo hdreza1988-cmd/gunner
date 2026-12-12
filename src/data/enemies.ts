@@ -3,7 +3,7 @@ import { EnemyConfig } from '../types/game';
 export const ENEMIES_CATALOG: Record<string, EnemyConfig> = {
   grunt: {
     id: 'grunt',
-    name: 'Hostile Rifleman',
+    name: 'Spore Walker Zombie',
     category: 'normal',
     health: 55,
     damage: 11,
@@ -21,7 +21,7 @@ export const ENEMIES_CATALOG: Record<string, EnemyConfig> = {
   },
   scout: {
     id: 'scout',
-    name: 'Recon Rusher',
+    name: 'Void Lurker Alien',
     category: 'fast',
     health: 36,
     damage: 9,
@@ -39,7 +39,7 @@ export const ENEMIES_CATALOG: Record<string, EnemyConfig> = {
   },
   heavy_trooper: {
     id: 'heavy_trooper',
-    name: 'Armored Enforcer',
+    name: 'Brute Bio-Hulk Zombie',
     category: 'heavy',
     health: 165,
     damage: 20,
@@ -57,7 +57,7 @@ export const ENEMIES_CATALOG: Record<string, EnemyConfig> = {
   },
   sniper_trooper: {
     id: 'sniper_trooper',
-    name: 'Insurgent Marksman',
+    name: 'Xeno Acid Spitter',
     category: 'ranged',
     health: 62,
     damage: 15,
@@ -75,7 +75,7 @@ export const ENEMIES_CATALOG: Record<string, EnemyConfig> = {
   },
   grenadier: {
     id: 'grenadier',
-    name: 'Mortar Specialist',
+    name: 'Toxic Blight Zombie',
     category: 'special',
     health: 88,
     damage: 26,
@@ -93,7 +93,7 @@ export const ENEMIES_CATALOG: Record<string, EnemyConfig> = {
   },
   elite_commander: {
     id: 'elite_commander',
-    name: 'Elite Strike Captain',
+    name: 'Alpha Xeno Commander',
     category: 'elite',
     health: 240,
     damage: 22,
@@ -111,7 +111,7 @@ export const ENEMIES_CATALOG: Record<string, EnemyConfig> = {
   },
   key_carrier: {
     id: 'key_carrier',
-    name: 'Courier Officer [KEY]',
+    name: 'Xeno Relic Carrier [KEY]',
     category: 'key_carrier',
     health: 150,
     damage: 14,
@@ -129,7 +129,7 @@ export const ENEMIES_CATALOG: Record<string, EnemyConfig> = {
   },
   boss_juggernaut: {
     id: 'boss_juggernaut',
-    name: 'Iron Juggernaut MK-IV',
+    name: 'Goliath Mutant Titan',
     category: 'boss',
     health: 1250,
     damage: 28,
@@ -149,7 +149,7 @@ export const ENEMIES_CATALOG: Record<string, EnemyConfig> = {
   },
   boss_phantom: {
     id: 'boss_phantom',
-    name: 'Commander Spectre-9',
+    name: 'Nebula Phantom Overlord',
     category: 'boss',
     health: 1550,
     damage: 32,
@@ -169,7 +169,7 @@ export const ENEMIES_CATALOG: Record<string, EnemyConfig> = {
   },
   boss_dreadnought: {
     id: 'boss_dreadnought',
-    name: 'Siege Dreadnought Alpha',
+    name: 'Dreadclaw Cyborg Overmind',
     category: 'boss',
     health: 2200,
     damage: 38,

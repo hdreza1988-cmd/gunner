@@ -1,0 +1,164 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Authenticated player's cloud save, avatar, callsign, and power progression.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "callsign": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "avatarId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "playerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "highestCompletedStage": {
+          "type": "integer"
+        },
+        "competitiveScore": {
+          "type": "integer"
+        },
+        "overallPower": {
+          "type": "integer"
+        },
+        "attackPower": {
+          "type": "integer"
+        },
+        "defensePower": {
+          "type": "integer"
+        },
+        "strikePower": {
+          "type": "integer"
+        },
+        "saveData": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "callsign",
+        "avatarId",
+        "playerId",
+        "highestCompletedStage",
+        "competitiveScore",
+        "overallPower",
+        "attackPower",
+        "defensePower",
+        "strikePower",
+        "saveData",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII global leaderboard entry keyed by player UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "callsign": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "avatarId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "competitiveScore": {
+          "type": "integer"
+        },
+        "highestCompletedStage": {
+          "type": "integer"
+        },
+        "overallPower": {
+          "type": "integer"
+        },
+        "attackPower": {
+          "type": "integer"
+        },
+        "defensePower": {
+          "type": "integer"
+        },
+        "strikePower": {
+          "type": "integer"
+        },
+        "totalKills": {
+          "type": "integer"
+        },
+        "totalBossesDefeated": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "callsign",
+        "avatarId",
+        "isPublic",
+        "competitiveScore",
+        "highestCompletedStage",
+        "overallPower",
+        "attackPower",
+        "defensePower",
+        "strikePower",
+        "totalKills",
+        "totalBossesDefeated",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/players/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Private owner-only cloud save document for each authenticated account."
+    },
+    "/leaderboards/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public non-PII global leaderboard ranking document for each player account."
+    }
+  }
+}

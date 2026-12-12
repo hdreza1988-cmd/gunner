@@ -2,9 +2,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { TRANSLATION_BUNDLES } from '../src/i18n';
+import { WEAPONS_CATALOG } from '../src/data/weapons';
+import { SUPPORTED_LANGUAGES, TRANSLATION_BUNDLES } from '../src/i18n';
 import { computeAdaptiveZoom } from '../src/systems/cameraMath';
 import { instantiateEquipment, previewFusionResult } from '../src/data/equipment';
+import {
+  ENEMY_ANIM_SPECS,
+  PLAYER_ANIM_DEFS,
+  resolveEnemyAnimState,
+  resolvePlayerAnimState,
+} from '../src/game/animationStates';
 
 function collectKeys(obj: unknown, prefix = ''): string[] {
   if (typeof obj !== 'object' || obj === null) return [prefix];
@@ -21,19 +28,57 @@ function collectKeys(obj: unknown, prefix = ''): string[] {
   return out.sort();
 }
 
-test('all 6 languages maintain exact translation key parity and RTL/LTR direction metadata', () => {
+test('all 24 global languages maintain exact translation key parity and RTL/LTR direction metadata', () => {
   const enKeys = collectKeys(TRANSLATION_BUNDLES.en);
   assert.ok(enKeys.length > 450, `Expected >450 translation keys, got ${enKeys.length}`);
+  assert.equal(Object.keys(TRANSLATION_BUNDLES).length, 24);
+  assert.equal(SUPPORTED_LANGUAGES.length, 24);
 
+  const rtlLangs = new Set(['fa', 'ar', 'ur', 'he']);
   for (const [lang, bundle] of Object.entries(TRANSLATION_BUNDLES)) {
     const keys = collectKeys(bundle);
     assert.deepEqual(keys, enKeys, `Locale '${lang}' keys diverged from en`);
-    if (lang === 'fa' || lang === 'ar') {
-      assert.equal(bundle.meta.dir, 'rtl');
-    } else {
-      assert.equal(bundle.meta.dir, 'ltr');
-    }
+    assert.equal(bundle.meta.dir, rtlLangs.has(lang) ? 'rtl' : 'ltr');
   }
+});
+
+test('TitleScreen, SettingsModal, ProfileModal, OnlineModal, Weapons, and Recoil follow expected design', () => {
+  assert.equal(WEAPONS_CATALOG.m9_service.magazineCapacity, 15);
+
+  const titleSrc = fs.readFileSync(path.resolve('src/components/TitleScreen.tsx'), 'utf8');
+  assert.match(titleSrc, /onOpenPanel\('profile'\)/);
+  assert.match(titleSrc, /aria-orientation="vertical"/);
+  assert.doesNotMatch(titleSrc, /<select/);
+  assert.doesNotMatch(titleSrc, /save\.playerId/);
+
+  const settingsSrc = fs.readFileSync(path.resolve('src/components/SettingsModal.tsx'), 'utf8');
+  assert.match(settingsSrc, /tabLanguage/);
+  assert.match(settingsSrc, /tabControls/);
+  assert.match(settingsSrc, /tabGraphics/);
+  assert.match(settingsSrc, /tabAudioData/);
+  assert.match(settingsSrc, /<select/);
+  assert.doesNotMatch(settingsSrc, /onUpdateCallsign/);
+
+  const onlineSrc = fs.readFileSync(path.resolve('src/components/OnlineModal.tsx'), 'utf8');
+  assert.match(onlineSrc, /fetchGlobalLeaderboard/);
+  assert.match(onlineSrc, /total_power/);
+  assert.match(onlineSrc, /stage_progress/);
+  assert.match(onlineSrc, /attack_power/);
+  assert.match(onlineSrc, /selectedPlayer/);
+  assert.match(onlineSrc, /yourRankLabel/);
+  assert.doesNotMatch(onlineSrc, /bestStageScore/);
+  assert.doesNotMatch(onlineSrc, /totalKills/);
+
+  const profileSrc = fs.readFileSync(path.resolve('src/components/ProfileModal.tsx'), 'utf8');
+  assert.match(profileSrc, /overallPower/);
+  assert.match(profileSrc, /attackPower/);
+  assert.match(profileSrc, /defensePower/);
+  assert.match(profileSrc, /strikePower/);
+  assert.match(profileSrc, /onSignInGoogle/);
+
+  const sceneSrc = fs.readFileSync(path.resolve('src/game/PhaserGameScene.ts'), 'utf8');
+  assert.match(sceneSrc, /recoilKick/);
+  assert.match(sceneSrc, /playerWeaponSprite/);
 });
 
 test('MobileControls effect depends strictly on [mode] and uses stable callback refs', () => {
@@ -72,4 +117,59 @@ test('equipment fusion upgrades 3 matching-rarity items into next tier', () => {
   assert.ok(fused);
   assert.equal(fused.rarity, 'Uncommon');
   assert.equal(fused.level, 2);
+});
+
+test('player and enemy animation resolvers cover all 13 player states and 9 enemy states', () => {
+  assert.equal(PLAYER_ANIM_DEFS.length, 13);
+  assert.equal(ENEMY_ANIM_SPECS.length, 9);
+
+  const basePlayer = {
+    dead: false,
+    hurtTimer: 0,
+    collectLootTimer: 0,
+    interactTimer: 0,
+    isReloading: false,
+    continuousFire: false,
+    shootAnimTimer: 0,
+    hasAimTarget: false,
+    isMoving: false,
+    speedRatio: 0,
+    turnDeltaRad: 0,
+    idleVarActive: false,
+  };
+
+  assert.equal(resolvePlayerAnimState(basePlayer), 'idle');
+  assert.equal(resolvePlayerAnimState({ ...basePlayer, idleVarActive: true }), 'idle_var');
+  assert.equal(resolvePlayerAnimState({ ...basePlayer, hasAimTarget: true }), 'aim');
+  assert.equal(resolvePlayerAnimState({ ...basePlayer, isMoving: true, speedRatio: 0.4 }), 'walk');
+  assert.equal(resolvePlayerAnimState({ ...basePlayer, isMoving: true, speedRatio: 0.9 }), 'run');
+  assert.equal(resolvePlayerAnimState({ ...basePlayer, turnDeltaRad: 0.4 }), 'turn');
+  assert.equal(resolvePlayerAnimState({ ...basePlayer, shootAnimTimer: 0.1 }), 'shoot');
+  assert.equal(resolvePlayerAnimState({ ...basePlayer, continuousFire: true, shootAnimTimer: 0.1 }), 'continuous_fire');
+  assert.equal(resolvePlayerAnimState({ ...basePlayer, isReloading: true }), 'reload');
+  assert.equal(resolvePlayerAnimState({ ...basePlayer, interactTimer: 0.2 }), 'interact');
+  assert.equal(resolvePlayerAnimState({ ...basePlayer, collectLootTimer: 0.2 }), 'collect_loot');
+  assert.equal(resolvePlayerAnimState({ ...basePlayer, hurtTimer: 0.15 }), 'hurt');
+  assert.equal(resolvePlayerAnimState({ ...basePlayer, dead: true }), 'death');
+
+  const baseEnemy = {
+    alive: true,
+    hurtTimer: 0,
+    rangedAnimTimer: 0,
+    attackAnimTimer: 0,
+    prepareAnimTimer: 0,
+    turnDeltaRad: 0,
+    isMoving: false,
+    isRunning: false,
+  };
+
+  assert.equal(resolveEnemyAnimState(baseEnemy), 'idle');
+  assert.equal(resolveEnemyAnimState({ ...baseEnemy, isMoving: true }), 'walk');
+  assert.equal(resolveEnemyAnimState({ ...baseEnemy, isMoving: true, isRunning: true }), 'run');
+  assert.equal(resolveEnemyAnimState({ ...baseEnemy, turnDeltaRad: 0.5 }), 'turn');
+  assert.equal(resolveEnemyAnimState({ ...baseEnemy, prepareAnimTimer: 0.2 }), 'prepare_attack');
+  assert.equal(resolveEnemyAnimState({ ...baseEnemy, attackAnimTimer: 0.2 }), 'attack');
+  assert.equal(resolveEnemyAnimState({ ...baseEnemy, rangedAnimTimer: 0.2 }), 'ranged_attack');
+  assert.equal(resolveEnemyAnimState({ ...baseEnemy, hurtTimer: 0.1 }), 'hurt');
+  assert.equal(resolveEnemyAnimState({ ...baseEnemy, alive: false }), 'death');
 });

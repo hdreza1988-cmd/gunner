@@ -17,11 +17,11 @@ export interface StorePackage {
 export const STORE_PACKAGES: StorePackage[] = [
   {
     id: 'pkg_weapon_crate',
-    name: 'Tactical Ordnance Crate',
+    name: 'Plasma Weapon Pod',
     category: 'Weapon Package',
     gemCost: 35,
-    description: 'Delivers Rare+ firearm blueprints, weapon components, and salvage parts.',
-    guaranteedText: 'Guaranteed: 1 Rare+ Equipment Piece + 12 Crafting Materials + 250 Coins',
+    description: 'Delivers Rare+ xenotech gear blueprints and alloy parts.',
+    guaranteedText: 'Guaranteed: 1 Rare+ Gear Piece + 12 Alloys + 250 Credits',
     oddsDisclosure: [
       { label: 'Rare Equipment', chancePct: 68 },
       { label: 'Epic Equipment', chancePct: 26 },
@@ -37,11 +37,11 @@ export const STORE_PACKAGES: StorePackage[] = [
   },
   {
     id: 'pkg_equipment_crate',
-    name: 'Field Armor Requisition',
+    name: 'Colony Exo-Armor Pod',
     category: 'Equipment Package',
     gemCost: 28,
-    description: 'Two guaranteed modular armor pieces across Helmet, Vest, Pants, Gloves, or Boots.',
-    guaranteedText: 'Guaranteed: 2 Uncommon+ Equipment Pieces + 8 Crafting Materials',
+    description: 'Two guaranteed modular exo-armor pieces across Visor, Exo-Suit, Greaves, Gauntlets, or Thrusters.',
+    guaranteedText: 'Guaranteed: 2 Uncommon+ Gear Pieces + 8 Alloys',
     oddsDisclosure: [
       { label: 'Uncommon', chancePct: 45 },
       { label: 'Rare', chancePct: 40 },
@@ -59,11 +59,11 @@ export const STORE_PACKAGES: StorePackage[] = [
   },
   {
     id: 'pkg_elite_crate',
-    name: 'Spec-Ops Elite Drop',
+    name: 'Nova Elite Supply Drop',
     category: 'Elite Package',
     gemCost: 75,
-    description: 'High-tier requisition containing Epic or Legendary tactical gear and a Ruin Key.',
-    guaranteedText: 'Guaranteed: 1 Epic+ Piece + 1 Random Ruin Key + 20 Crafting Materials',
+    description: 'High-tier drop containing Epic or Legendary exo-gear and a Vault Key.',
+    guaranteedText: 'Guaranteed: 1 Epic+ Piece + 1 Vault Key + 20 Alloys',
     oddsDisclosure: [
       { label: 'Epic', chancePct: 72 },
       { label: 'Legendary', chancePct: 24 },
@@ -79,11 +79,11 @@ export const STORE_PACKAGES: StorePackage[] = [
   },
   {
     id: 'pkg_coin_bundle',
-    name: 'Quartermaster Coin Reserve',
+    name: 'Starbase Credit Cache',
     category: 'Coin Package',
     gemCost: 20,
-    description: 'Convert Gems into standard operational Coins for weapon and soldier upgrades.',
-    guaranteedText: 'Guaranteed: 1,400 Coins + 5 Crafting Materials (Never grants Competitive Score)',
+    description: 'Convert Gems into standard Credits for plasma weapon and evolution upgrades.',
+    guaranteedText: 'Guaranteed: 1,400 Credits + 5 Alloys (Never grants Competitive Score)',
     oddsDisclosure: [{ label: '1,400 Coins (Fixed)', chancePct: 100 }],
     rewardType: 'coins',
     coinAmount: 1400,
@@ -92,11 +92,11 @@ export const STORE_PACKAGES: StorePackage[] = [
   },
   {
     id: 'pkg_special_classified',
-    name: 'Classified Black-Ops Cache',
+    name: 'Omega Relic Vault Cache',
     category: 'Special Package',
     gemCost: 110,
-    description: 'Contains Classified Vault equipment and high-grade materials.',
-    guaranteedText: 'Guaranteed: 1 Classified/Epic+ Gear + 1 Classified Key + 30 Materials',
+    description: 'Contains Omega Vault armor and high-grade rare alloys.',
+    guaranteedText: 'Guaranteed: 1 Classified/Epic+ Gear + 1 Omega Key + 30 Alloys',
     oddsDisclosure: [
       { label: 'Epic', chancePct: 55 },
       { rarity: 'Legendary', label: 'Legendary', chancePct: 37 } as unknown as { label: string; chancePct: number },
@@ -112,11 +112,11 @@ export const STORE_PACKAGES: StorePackage[] = [
   },
   {
     id: 'pkg_military_set',
-    name: 'Complete Tactical Set Pack',
+    name: 'Complete Exo-Set Pod',
     category: 'Military Set Package',
     gemCost: 140,
-    description: 'Delivers 3 matched-set armor pieces (Assault, Recon, or Heavy) to jumpstart set bonuses.',
-    guaranteedText: 'Guaranteed: 3 Matching-Set Rare+ Equipment Pieces + 25 Materials',
+    description: 'Delivers 3 matched-set armor pieces (Nova, Phantom, or Bastion) to trigger set bonuses.',
+    guaranteedText: 'Guaranteed: 3 Matching-Set Rare+ Gear Pieces + 25 Alloys',
     oddsDisclosure: [
       { label: 'Rare Set Piece', chancePct: 60 },
       { label: 'Epic Set Piece', chancePct: 32 },

@@ -6,6 +6,7 @@ import { getStageConfig } from '../data/stages';
 import { WEAPONS_CATALOG } from '../data/weapons';
 import {
   formatTemplate,
+  getLocalizedBuildingName,
   getLocalizedRuinName,
   getLocalizedStageTitle,
   getTranslations,
@@ -17,6 +18,7 @@ import { computePlayerStats } from '../systems/statCalculator';
 import { CHUNK_SIZE, GeneratedChunk, ObstacleRect, generateChunk } from '../systems/worldGenerator';
 import {
   AbilityId,
+  BuildingData,
   ComputedPlayerStats,
   EnemyConfig,
   EquipmentItem,
@@ -31,6 +33,17 @@ import {
   WeatherType,
   WorldEventData,
 } from '../types/game';
+import {
+  ENEMY_ANIM_SPECS,
+  PLAYER_ANIM_DEFS,
+  resolveEnemyAnimState,
+  resolvePlayerAnimState,
+} from './animationStates';
+import {
+  BuildingInteriorLayout,
+  InteriorLootNode,
+  createBuildingInteriorLayout,
+} from './buildingInteriors';
 import { bakePlayerTexture, ensureBaseTextures } from './textures/TextureFactory';
 import {
   AMBUSH_TRIGGER_RADIUS,
@@ -56,20 +69,6 @@ function getRuinNameIndex(r: RuinData): number {
   return Math.abs(h);
 }
 
-type PlayerDirectionRow = 'e' | 'se' | 's' | 'nw' | 'n';
-
-function mapAngleToDirection(angleRad: number): { dir: PlayerDirectionRow; flipX: boolean } {
-  const deg = (angleRad * 180) / Math.PI;
-  if (deg >= -22.5 && deg < 22.5) return { dir: 'e', flipX: false };
-  if (deg >= 22.5 && deg < 67.5) return { dir: 'se', flipX: false };
-  if (deg >= 67.5 && deg < 112.5) return { dir: 's', flipX: false };
-  if (deg >= 112.5 && deg < 157.5) return { dir: 'se', flipX: true };
-  if (deg >= 157.5 || deg < -157.5) return { dir: 'e', flipX: true };
-  if (deg >= -157.5 && deg < -112.5) return { dir: 'nw', flipX: false };
-  if (deg >= -112.5 && deg < -67.5) return { dir: 'n', flipX: false };
-  return { dir: 'nw', flipX: true };
-}
-
 export interface GameBridge {
   getSaveData: () => SaveData;
   onHudUpdate: (hud: HudSnapshot) => void;
@@ -86,6 +85,8 @@ export interface GameBridge {
     ruinKeyUsed?: KeyType;
     ruinDiscoveredId?: string;
     eventCompletedId?: string;
+    buildingContainerId?: string;
+    buildingClearedId?: string;
     kills?: number;
     elites?: number;
     bosses?: number;
@@ -99,6 +100,7 @@ interface ActiveEnemy {
   cfg: EnemyConfig;
   sprite: Phaser.GameObjects.Sprite;
   shadow: Phaser.GameObjects.Image;
+  roleRing?: Phaser.GameObjects.Arc;
   hpBg: Phaser.GameObjects.Rectangle;
   hpFill: Phaser.GameObjects.Rectangle;
   health: number;
@@ -107,7 +109,11 @@ interface ActiveEnemy {
   ambushEventId?: string;
   attackCooldown: number;
   specialCooldown: number;
+  prepareAnimTimer: number;
   attackAnimTimer: number;
+  rangedAnimTimer: number;
+  hurtAnimTimer: number;
+  prevRotRad: number;
   phase: number;
   hitFlashTimer: number;
   slowTimer: number;
@@ -139,6 +145,19 @@ interface LoadedChunkVisuals {
   eventSprite?: Phaser.GameObjects.Image;
   eventLabel?: Phaser.GameObjects.Text;
   warehouseCrateSprites?: Phaser.GameObjects.Image[];
+  buildingSprite?: Phaser.GameObjects.Image;
+  buildingLabel?: Phaser.GameObjects.Text;
+  buildingDoorGlow?: Phaser.GameObjects.Arc;
+}
+
+interface ActiveInteriorSession {
+  layout: BuildingInteriorLayout;
+  exteriorReturnX: number;
+  exteriorReturnY: number;
+  visualObjects: Phaser.GameObjects.GameObject[];
+  nodeSprites: Map<string, Phaser.GameObjects.Image>;
+  nodeRings: Map<string, Phaser.GameObjects.Arc>;
+  exitLabel: Phaser.GameObjects.Text;
 }
 
 export class PhaserGameScene extends Phaser.Scene {
@@ -148,8 +167,18 @@ export class PhaserGameScene extends Phaser.Scene {
 
   private playerShadow!: Phaser.GameObjects.Image;
   private playerSprite!: Phaser.GameObjects.Sprite;
+  private playerWeaponSprite!: Phaser.GameObjects.Image;
   private playerAimAngle = 0;
+  private playerPrevAimAngle = 0;
+  private playerSpeedRatio = 0;
+  private playerTurnDelta = 0;
   private playerShootAnimTimer = 0;
+  private playerContinuousFireSec = 0;
+  private playerIdleTimeSec = 0;
+  private playerIdleVarTimer = 0;
+  private playerInteractTimer = 0;
+  private playerCollectLootTimer = 0;
+  private playerDead = false;
   private aimLaser!: Phaser.GameObjects.Graphics;
   private muzzleSprite!: Phaser.GameObjects.Image;
   private targetReticle!: Phaser.GameObjects.Graphics;
@@ -165,9 +194,12 @@ export class PhaserGameScene extends Phaser.Scene {
   private loadedChunks = new Map<string, LoadedChunkVisuals>();
   private persistentRuins = new Map<string, RuinData>();
   private persistentEvents = new Map<string, WorldEventData>();
+  private persistentBuildings = new Map<string, BuildingData>();
   private completedEvents = new Set<string>();
   private activeWorldEvent: ActiveWorldEventState | null = null;
   private warehouseStates = new Map<string, ActiveWorldEventState>();
+  private activeInterior: ActiveInteriorSession | null = null;
+  private buildingTransitioning = false;
 
   private enemies: ActiveEnemy[] = [];
   private nextEnemyUid = 1;
@@ -204,7 +236,7 @@ export class PhaserGameScene extends Phaser.Scene {
   private shakeIntensity = 0;
 
   private playerHealth = 100;
-  private ammo = 5;
+  private ammo = 15;
   private isReloading = false;
   private reloadElapsed = 0;
   private fireCooldown = 0;
@@ -291,155 +323,67 @@ export class PhaserGameScene extends Phaser.Scene {
       console.warn('Sprite asset failed to preload, falling back gracefully:', file?.key ?? file?.src);
     });
 
-    this.load.spritesheet('sheet_player', '/assets/sprites/player_sheet.png', {
-      frameWidth: 128,
-      frameHeight: 128,
-    });
-
-    Object.values(ENEMIES_CATALOG).forEach((cfg) => {
-      const fSize = cfg.isBoss ? 192 : 128;
-      this.load.spritesheet(`sheet_enemy_${cfg.id}`, `/assets/sprites/enemies/${cfg.id}_sheet.png`, {
-        frameWidth: fSize,
-        frameHeight: fSize,
-      });
-    });
-
     (['forest', 'city', 'base', 'industrial', 'desert', 'restricted'] as const).forEach((biome) => {
-      this.load.image(`tex_ground_${biome}`, `/assets/sprites/tiles/${biome}.png`);
+      this.load.image(`tex_ground_${biome}`, `/assets/scifi/environment/tile_${biome}.png`);
     });
 
     (['tree', 'ruin_wall', 'barrier', 'warehouse', 'tank', 'rock', 'crate'] as const).forEach((kind) => {
-      this.load.image(`tex_obs_${kind}`, `/assets/sprites/props/${kind}.png`);
+      this.load.image(`tex_obs_${kind}`, `/assets/scifi/environment/prop_${kind}.png`);
     });
 
-    this.load.image('tex_ruin_locked', '/assets/sprites/props/ruin_locked.png');
-    this.load.image('tex_ruin_opened', '/assets/sprites/props/ruin_opened.png');
+    this.load.image('tex_ruin_locked', '/assets/scifi/environment/ruin_vault_locked.png');
+    this.load.image('tex_ruin_opened', '/assets/scifi/environment/ruin_vault_opened.png');
 
     (['supply_drop', 'ambush', 'survivor_rescue', 'equipment_warehouse'] as const).forEach((evType) => {
-      this.load.image(`tex_evt_${evType}`, `/assets/sprites/props/${evType}.png`);
+      this.load.image(`tex_evt_${evType}`, `/assets/scifi/environment/evt_${evType}.png`);
     });
+
+    // Enterable Sci-Fi Buildings & Interior Facility Assets
+    this.load.image('tex_building_closed', '/assets/scifi/buildings/building_outpost_closed.png');
+    this.load.image('tex_building_half', '/assets/scifi/buildings/building_outpost_door_half.png');
+    this.load.image('tex_building_open', '/assets/scifi/buildings/building_outpost_open.png');
+    this.load.image('tex_interior_floor', '/assets/scifi/buildings/interior_floor.png');
+    this.load.image('tex_interior_wall', '/assets/scifi/buildings/interior_wall.png');
+    this.load.image('tex_interior_console', '/assets/scifi/buildings/interior_console.png');
+    this.load.image('tex_interior_chest', '/assets/scifi/buildings/interior_chest.png');
+    this.load.image('tex_interior_chest_opened', '/assets/scifi/buildings/interior_chest_opened.png');
+    this.load.image('tex_interior_cryopod', '/assets/scifi/buildings/interior_cryopod.png');
+    this.load.image('tex_interior_exit_pad', '/assets/scifi/buildings/interior_exit_pad.png');
+
+    // Cartoon Sci-Fi VFX
+    this.load.image('tex_contact_shadow', '/assets/scifi/vfx/contact_shadow.png');
+    this.load.image('tex_muzzle', '/assets/scifi/vfx/muzzle_plasma.png');
+    this.load.image('tex_bullet_player', '/assets/scifi/vfx/bullet_plasma.png');
+    this.load.image('tex_bullet_enemy', '/assets/scifi/vfx/bullet_enemy_bio.png');
   }
 
   private registerSpriteAnimations() {
     if (this.textures.exists('sheet_player')) {
-      const dirs: Array<{ dir: Exclude<PlayerDirectionRow, 'n'>; row: number }> = [
-        { dir: 'e', row: 0 },
-        { dir: 'se', row: 1 },
-        { dir: 's', row: 2 },
-        { dir: 'nw', row: 3 },
-      ];
-      for (const { dir, row } of dirs) {
-        const b = row * 8;
-        if (!this.anims.exists(`player_idle_${dir}`)) {
+      for (const def of PLAYER_ANIM_DEFS) {
+        if (!this.anims.exists(def.key)) {
           this.anims.create({
-            key: `player_idle_${dir}`,
-            frames: this.anims.generateFrameNumbers('sheet_player', { frames: [b, b + 1] }),
-            frameRate: 3,
-            repeat: -1,
+            key: def.key,
+            frames: this.anims.generateFrameNumbers('sheet_player', { frames: def.frames }),
+            frameRate: def.frameRate,
+            repeat: def.repeat,
           });
         }
-        if (!this.anims.exists(`player_walk_${dir}`)) {
-          this.anims.create({
-            key: `player_walk_${dir}`,
-            frames: this.anims.generateFrameNumbers('sheet_player', { frames: [b + 2, b + 3, b + 4, b + 5] }),
-            frameRate: 10,
-            repeat: -1,
-          });
-        }
-        if (!this.anims.exists(`player_shoot_${dir}`)) {
-          this.anims.create({
-            key: `player_shoot_${dir}`,
-            frames: this.anims.generateFrameNumbers('sheet_player', { frames: [b + 6, b + 2] }),
-            frameRate: 14,
-            repeat: 0,
-          });
-        }
-        if (!this.anims.exists(`player_reload_${dir}`)) {
-          this.anims.create({
-            key: `player_reload_${dir}`,
-            frames: this.anims.generateFrameNumbers('sheet_player', { frames: [b + 7, b] }),
-            frameRate: 4,
-            repeat: -1,
-          });
-        }
-      }
-
-      if (!this.anims.exists('player_idle_n')) {
-        this.anims.create({
-          key: 'player_idle_n',
-          frames: this.anims.generateFrameNumbers('sheet_player', { frames: [32] }),
-          frameRate: 2,
-          repeat: -1,
-        });
-      }
-      if (!this.anims.exists('player_walk_n')) {
-        this.anims.create({
-          key: 'player_walk_n',
-          frames: this.anims.generateFrameNumbers('sheet_player', { frames: [32, 33, 34, 35] }),
-          frameRate: 10,
-          repeat: -1,
-        });
-      }
-      if (!this.anims.exists('player_shoot_n')) {
-        this.anims.create({
-          key: 'player_shoot_n',
-          frames: this.anims.generateFrameNumbers('sheet_player', { frames: [33, 32] }),
-          frameRate: 14,
-          repeat: 0,
-        });
-      }
-      if (!this.anims.exists('player_reload_n')) {
-        this.anims.create({
-          key: 'player_reload_n',
-          frames: this.anims.generateFrameNumbers('sheet_player', { frames: [35, 32] }),
-          frameRate: 4,
-          repeat: -1,
-        });
-      }
-      if (!this.anims.exists('player_hurt')) {
-        this.anims.create({
-          key: 'player_hurt',
-          frames: this.anims.generateFrameNumbers('sheet_player', { frames: [36, 37] }),
-          frameRate: 12,
-          repeat: 0,
-        });
-      }
-      if (!this.anims.exists('player_death')) {
-        this.anims.create({
-          key: 'player_death',
-          frames: this.anims.generateFrameNumbers('sheet_player', { frames: [38, 39] }),
-          frameRate: 6,
-          repeat: 0,
-        });
       }
     }
 
     Object.values(ENEMIES_CATALOG).forEach((cfg) => {
       const sheetKey = `sheet_enemy_${cfg.id}`;
       if (!this.textures.exists(sheetKey)) return;
-      if (!this.anims.exists(`enemy_idle_${cfg.id}`)) {
-        this.anims.create({
-          key: `enemy_idle_${cfg.id}`,
-          frames: this.anims.generateFrameNumbers(sheetKey, { frames: [0] }),
-          frameRate: 2,
-          repeat: -1,
-        });
-      }
-      if (!this.anims.exists(`enemy_walk_${cfg.id}`)) {
-        this.anims.create({
-          key: `enemy_walk_${cfg.id}`,
-          frames: this.anims.generateFrameNumbers(sheetKey, { frames: [1, 0, 2, 0] }),
-          frameRate: 7,
-          repeat: -1,
-        });
-      }
-      if (!this.anims.exists(`enemy_attack_${cfg.id}`)) {
-        this.anims.create({
-          key: `enemy_attack_${cfg.id}`,
-          frames: this.anims.generateFrameNumbers(sheetKey, { frames: [3, 0] }),
-          frameRate: 10,
-          repeat: 0,
-        });
+      for (const spec of ENEMY_ANIM_SPECS) {
+        const animKey = `enemy_${spec.state}_${cfg.id}`;
+        if (!this.anims.exists(animKey)) {
+          this.anims.create({
+            key: animKey,
+            frames: this.anims.generateFrameNumbers(sheetKey, { frames: spec.frames }),
+            frameRate: spec.frameRate,
+            repeat: spec.repeat,
+          });
+        }
       }
     });
   }
@@ -499,6 +443,10 @@ export class PhaserGameScene extends Phaser.Scene {
     if (this.playerSprite.texture.key !== playerKey) {
       this.playerSprite.setTexture(playerKey, 0);
     }
+    const weaponTexKey = `tex_held_weapon_${save.equippedWeaponId}`;
+    if (this.playerWeaponSprite && this.textures.exists(weaponTexKey)) {
+      this.playerWeaponSprite.setTexture(weaponTexKey);
+    }
     this.applyCameraZoom(save);
     this.recomputeStats();
 
@@ -514,6 +462,16 @@ export class PhaserGameScene extends Phaser.Scene {
         const title = t.catalog.eventTitles[vis.data.event.type] ?? vis.data.event.title;
         vis.eventLabel.setText(title).setStyle({ fontFamily });
       }
+      if (vis.buildingLabel && vis.data.building) {
+        const b = this.persistentBuildings.get(vis.data.building.id) ?? vis.data.building;
+        const bText = b.cleared
+          ? t.hud.buildingClearedLabel
+          : getLocalizedBuildingName(save.settings.language, b.buildingType, b.nameIndex);
+        vis.buildingLabel.setText(bText).setStyle({ fontFamily });
+      }
+    }
+    if (this.activeInterior) {
+      this.activeInterior.exitLabel.setText(t.hud.exitBuildingLabel).setStyle({ fontFamily });
     }
     this.pushHudSnapshot();
   }
@@ -559,14 +517,31 @@ export class PhaserGameScene extends Phaser.Scene {
 
     const playerKey = bakePlayerTexture(this, save);
     this.playerSprite.setTexture(playerKey, 0);
-    this.playerSprite.setDisplaySize(76, 76);
+    this.playerSprite.setOrigin(0.5, 0.5);
+    this.playerSprite.setDisplaySize(82, 82);
     this.playerSprite.setRotation(0);
     this.playerSprite.setFlipX(false);
     this.playerSprite.clearTint();
     this.playerSprite.setPosition(0, 0);
-    this.playerShadow.setPosition(0, 20).setVisible(save.settings.shadowsEnabled);
+    const weaponTexKey = `tex_held_weapon_${save.equippedWeaponId}`;
+    if (this.playerWeaponSprite) {
+      if (this.textures.exists(weaponTexKey)) this.playerWeaponSprite.setTexture(weaponTexKey);
+      this.playerWeaponSprite.setPosition(17, 0).setRotation(0).setScale(1).setVisible(true);
+    }
+    this.recoilKick = 0;
+    this.playerShadow.setPosition(0, 6).setVisible(save.settings.shadowsEnabled);
     this.playerAimAngle = 0;
+    this.playerPrevAimAngle = 0;
+    this.playerSpeedRatio = 0;
+    this.playerTurnDelta = 0;
     this.playerShootAnimTimer = 0;
+    this.playerContinuousFireSec = 0;
+    this.playerIdleTimeSec = 0;
+    this.playerIdleVarTimer = 0;
+    this.playerInteractTimer = 0;
+    this.playerCollectLootTimer = 0;
+    this.playerDead = false;
+    this.buildingTransitioning = false;
 
     this.cameras.main.centerOn(0, 0);
     this.applyCameraZoom(save);
@@ -577,17 +552,25 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   public create() {
-    ensureBaseTextures(this);
-    this.registerSpriteAnimations();
     const save = this.bridge.getSaveData();
+    ensureBaseTextures(this);
     const playerKey = bakePlayerTexture(this, save);
+    this.registerSpriteAnimations();
 
     this.worldLayer = this.add.container(0, 0).setDepth(1);
     this.eventZoneGraphics = this.add.graphics().setDepth(4);
     this.aimLaser = this.add.graphics().setDepth(9.5);
 
-    this.playerShadow = this.add.image(0, 20, 'tex_contact_shadow').setDisplaySize(44, 24).setDepth(9);
-    this.playerSprite = this.add.sprite(0, 0, playerKey, 0).setDisplaySize(76, 76).setDepth(this.yDepth(0));
+    this.playerShadow = this.add.image(0, 6, 'tex_contact_shadow').setDisplaySize(50, 50).setDepth(9);
+    this.playerSprite = this.add.sprite(0, 0, playerKey, 0).setDisplaySize(82, 82).setDepth(this.yDepth(0));
+    const initWeaponKey = this.textures.exists(`tex_held_weapon_${save.equippedWeaponId}`)
+      ? `tex_held_weapon_${save.equippedWeaponId}`
+      : 'tex_held_weapon_m9_service';
+    this.playerWeaponSprite = this.add
+      .image(17, 0, initWeaponKey)
+      .setOrigin(0.25, 0.5)
+      .setDisplaySize(54, 21)
+      .setDepth(this.yDepth(0) + 0.05);
     this.targetReticle = this.add.graphics().setDepth(15);
     this.muzzleSprite = this.add.image(0, 0, 'tex_muzzle').setDepth(14).setVisible(false);
     this.reloadBg = this.add.rectangle(0, 34, 42, 6, 0x09090b, 0.85).setDepth(16).setVisible(false);
@@ -671,6 +654,7 @@ export class PhaserGameScene extends Phaser.Scene {
     for (const e of this.enemies) {
       e.sprite.destroy();
       e.shadow.destroy();
+      e.roleRing?.destroy();
       e.hpBg.destroy();
       e.hpFill.destroy();
     }
@@ -693,11 +677,24 @@ export class PhaserGameScene extends Phaser.Scene {
     this.loadedChunks.clear();
     this.persistentRuins.clear();
     this.persistentEvents.clear();
+    this.persistentBuildings.clear();
     this.warehouseStates.clear();
     this.activeWorldEvent = null;
+    this.destroyActiveInterior();
+    this.buildingTransitioning = false;
     this.eventZoneGraphics?.clear();
     this.aimLaser?.clear();
     this.lockedEnemy = null;
+  }
+
+  private destroyActiveInterior() {
+    if (!this.activeInterior) return;
+    for (const obj of this.activeInterior.visualObjects) {
+      obj.destroy();
+    }
+    this.activeInterior.nodeSprites.clear();
+    this.activeInterior.nodeRings.clear();
+    this.activeInterior = null;
   }
 
   private destroyChunkVisuals(vis: LoadedChunkVisuals) {
@@ -709,9 +706,13 @@ export class PhaserGameScene extends Phaser.Scene {
     vis.eventSprite?.destroy();
     vis.eventLabel?.destroy();
     vis.warehouseCrateSprites?.forEach((c) => c.destroy());
+    vis.buildingSprite?.destroy();
+    vis.buildingLabel?.destroy();
+    vis.buildingDoorGlow?.destroy();
   }
 
   private updateChunksAroundPlayer() {
+    if (this.activeInterior) return;
     const save = this.bridge.getSaveData();
     const pcx = Math.floor(this.playerSprite.x / CHUNK_SIZE);
     const pcy = Math.floor(this.playerSprite.y / CHUNK_SIZE);
@@ -738,6 +739,7 @@ export class PhaserGameScene extends Phaser.Scene {
   private loadChunkVisuals(cx: number, cy: number, save: SaveData) {
     const openedSet = new Set(save.openedRuins);
     const discoveredSet = new Set(save.discoveredRuins);
+    const clearedBldgsSet = new Set(save.clearedBuildings ?? []);
     const data = generateChunk(
       save.worldSeed,
       cx,
@@ -745,7 +747,8 @@ export class PhaserGameScene extends Phaser.Scene {
       this.stageConfig.biome,
       openedSet,
       discoveredSet,
-      this.completedEvents
+      this.completedEvents,
+      clearedBldgsSet
     );
 
     const wx = cx * CHUNK_SIZE;
@@ -756,23 +759,23 @@ export class PhaserGameScene extends Phaser.Scene {
       .setDepth(0);
     this.worldLayer.add(groundTile);
 
-    // Subtle battlefield wear details (craters, tire tracks, terrain patches)
+    // Subtle sci-fi battlefield wear details (craters, rover tracks, bio-spores)
     const ambientGraphics = this.add.graphics().setDepth(1);
     for (const prop of data.ambientProps) {
       if (prop.kind === 'crater') {
-        ambientGraphics.fillStyle(0x090b0d, 0.34);
-        ambientGraphics.fillEllipse(prop.x, prop.y, 34 * prop.scale, 24 * prop.scale);
-        ambientGraphics.lineStyle(1.5, 0x334155, 0.25);
-        ambientGraphics.strokeEllipse(prop.x, prop.y, 38 * prop.scale, 27 * prop.scale);
+        ambientGraphics.fillStyle(0x060b16, 0.36);
+        ambientGraphics.fillEllipse(prop.x, prop.y, 34 * prop.scale, 28 * prop.scale);
+        ambientGraphics.lineStyle(1.5, 0x22d3ee, 0.22);
+        ambientGraphics.strokeEllipse(prop.x, prop.y, 38 * prop.scale, 31 * prop.scale);
       } else if (prop.kind === 'track') {
-        ambientGraphics.lineStyle(2, 0x0f172a, 0.22);
+        ambientGraphics.lineStyle(2, 0x0f172a, 0.24);
         const dx = Math.cos(prop.angle) * 28 * prop.scale;
         const dy = Math.sin(prop.angle) * 28 * prop.scale;
         ambientGraphics.lineBetween(prop.x - dx, prop.y - dy, prop.x + dx, prop.y + dy);
         ambientGraphics.lineBetween(prop.x - dx + 7, prop.y - dy + 5, prop.x + dx + 7, prop.y + dy + 5);
       } else {
-        ambientGraphics.fillStyle(0x000000, 0.12);
-        ambientGraphics.fillEllipse(prop.x, prop.y, 44 * prop.scale, 28 * prop.scale);
+        ambientGraphics.fillStyle(0x090f1d, 0.14);
+        ambientGraphics.fillEllipse(prop.x, prop.y, 44 * prop.scale, 34 * prop.scale);
       }
     }
 
@@ -781,10 +784,11 @@ export class PhaserGameScene extends Phaser.Scene {
 
     const obstacleSprites: Phaser.GameObjects.Image[] = [];
     for (const obs of data.obstacles) {
+      if (obs.kind === 'building_solid') continue; // Building visual renders separately with animated airlock door
       const sp = this.add.image(obs.x, obs.y, `tex_obs_${obs.kind}`).setDepth(this.yDepth(obs.y));
-      const drawW = Math.round(obs.w * 1.26);
-      const drawH = Math.round(obs.h * 1.26);
-      sp.setDisplaySize(Math.max(drawW, 68), Math.max(drawH, 68));
+      const drawW = Math.round(obs.w * 1.28);
+      const drawH = Math.round(obs.h * 1.28);
+      sp.setDisplaySize(Math.max(drawW, 70), Math.max(drawH, 70));
       obstacleSprites.push(sp);
     }
 
@@ -863,6 +867,35 @@ export class PhaserGameScene extends Phaser.Scene {
         .setDepth(18);
     }
 
+    let buildingSprite: Phaser.GameObjects.Image | undefined;
+    let buildingLabel: Phaser.GameObjects.Text | undefined;
+    let buildingDoorGlow: Phaser.GameObjects.Arc | undefined;
+    if (data.building) {
+      const savedBldg = this.persistentBuildings.get(data.building.id) ?? data.building;
+      this.persistentBuildings.set(savedBldg.id, savedBldg);
+      buildingSprite = this.add
+        .image(savedBldg.x, savedBldg.y, 'tex_building_closed')
+        .setDisplaySize(172, 172)
+        .setDepth(this.yDepth(savedBldg.y));
+      buildingDoorGlow = this.add
+        .circle(savedBldg.doorX, savedBldg.doorY + 12, 22, savedBldg.cleared ? 0x10b981 : 0x22d3ee, 0.24)
+        .setStrokeStyle(2, savedBldg.cleared ? 0x34d399 : 0x22d3ee, 0.72)
+        .setDepth(3);
+      const bText = savedBldg.cleared
+        ? t.hud.buildingClearedLabel
+        : getLocalizedBuildingName(save.settings.language, savedBldg.buildingType, savedBldg.nameIndex);
+      buildingLabel = this.add
+        .text(savedBldg.x, savedBldg.y - 94, bText, {
+          fontFamily: labelFont,
+          fontSize: '11px',
+          color: savedBldg.cleared ? '#34d399' : '#22d3ee',
+          backgroundColor: 'rgba(8,14,28,0.86)',
+          padding: { x: 6, y: 2 },
+        })
+        .setOrigin(0.5)
+        .setDepth(18);
+    }
+
     this.loadedChunks.set(data.key, {
       data,
       groundTile,
@@ -873,10 +906,16 @@ export class PhaserGameScene extends Phaser.Scene {
       eventSprite,
       eventLabel,
       warehouseCrateSprites,
+      buildingSprite,
+      buildingLabel,
+      buildingDoorGlow,
     });
   }
 
   private getActiveObstacles(): ObstacleRect[] {
+    if (this.activeInterior) {
+      return this.activeInterior.layout.walls;
+    }
     const out: ObstacleRect[] = [];
     for (const chunk of this.loadedChunks.values()) {
       for (const obs of chunk.data.obstacles) {
@@ -934,15 +973,24 @@ export class PhaserGameScene extends Phaser.Scene {
     const stageMult = 1 + (this.stageConfig.stageNumber - 1) * 0.22;
     const maxHealth = Math.round(cfg.health * stageMult);
     const shadow = this.add
-      .image(x, y + cfg.radius * 0.65, 'tex_contact_shadow')
-      .setDisplaySize(cfg.radius * 2.0, cfg.radius * 1.1)
+      .image(x, y + 6, 'tex_contact_shadow')
+      .setDisplaySize(cfg.radius * 2.1, cfg.radius * 2.1)
       .setDepth(9);
 
-    const displayPx = cfg.isBoss ? Math.round(cfg.radius * 3.1) : Math.round(cfg.radius * 3.15);
+    const displayPx = cfg.isBoss ? Math.round(cfg.radius * 3.25) : Math.round(cfg.radius * 3.2);
     const sprite = this.add
       .sprite(x, y, `sheet_enemy_${cfg.id}`, 0)
       .setDisplaySize(displayPx, displayPx)
       .setDepth(this.yDepth(y));
+
+    let roleRing: Phaser.GameObjects.Arc | undefined;
+    if (cfg.isBoss || cfg.category === 'key_carrier' || cfg.category === 'elite') {
+      const ringCol = cfg.isBoss ? 0xef4444 : cfg.category === 'key_carrier' ? 0xfacc15 : 0x38bdf8;
+      roleRing = this.add
+        .circle(x, y + 4, cfg.radius * 1.18, ringCol, 0.14)
+        .setStrokeStyle(cfg.isBoss ? 2.6 : 2, ringCol, 0.72)
+        .setDepth(8.8);
+    }
 
     if (this.anims.exists(`enemy_idle_${cfg.id}`)) {
       sprite.play(`enemy_idle_${cfg.id}`);
@@ -957,6 +1005,7 @@ export class PhaserGameScene extends Phaser.Scene {
       cfg,
       sprite,
       shadow,
+      roleRing,
       hpBg,
       hpFill,
       health: maxHealth,
@@ -965,7 +1014,11 @@ export class PhaserGameScene extends Phaser.Scene {
       ambushEventId,
       attackCooldown: 0.4 + Math.random() * 0.5,
       specialCooldown: 3.5,
+      prepareAnimTimer: 0,
       attackAnimTimer: 0,
+      rangedAnimTimer: 0,
+      hurtAnimTimer: 0,
+      prevRotRad: 0,
       phase: 1,
       hitFlashTimer: 0,
       slowTimer: 0,
@@ -983,12 +1036,23 @@ export class PhaserGameScene extends Phaser.Scene {
     }
 
     const dt = dtMs / 1000;
-    this.stageElapsedSec += dt;
-    this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
+    if (this.playerInteractTimer > 0) this.playerInteractTimer = Math.max(0, this.playerInteractTimer - dt);
+    if (this.playerCollectLootTimer > 0) this.playerCollectLootTimer = Math.max(0, this.playerCollectLootTimer - dt);
+    if (this.playerIdleVarTimer > 0) this.playerIdleVarTimer = Math.max(0, this.playerIdleVarTimer - dt);
 
-    if (this.timeRemainingSec <= 0) {
-      this.finishStage(false, 'timeout');
+    if (this.playerDead) {
+      this.updatePlayerAnimation(false);
       return;
+    }
+
+    if (!this.activeInterior) {
+      this.stageElapsedSec += dt;
+      this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
+
+      if (this.timeRemainingSec <= 0) {
+        this.finishStage(false, 'timeout');
+        return;
+      }
     }
 
     for (const id of Object.keys(this.abilityCooldowns) as AbilityId[]) {
@@ -1015,32 +1079,51 @@ export class PhaserGameScene extends Phaser.Scene {
     const obstacles = this.getActiveObstacles();
 
     const isMoving = this.updatePlayerMovement(dt, obstacles);
-    this.updateChunksAroundPlayer();
-    this.updateTargeting(obstacles);
-    this.updatePlayerAnimation(isMoving);
-    this.updateShootingAndReload(dt);
-    this.updateDrone(dt, obstacles);
-    this.updateBullets(dt, obstacles);
-    this.updateEnemies(dt, obstacles);
-    this.updateTelegraphs(dt);
-    this.updateWorldInteractions(dt);
-    this.updateCameraAndWeather(dt);
+    if (isMoving || this.playerShootAnimTimer > 0 || this.isReloading) {
+      this.playerIdleTimeSec = 0;
+      this.playerIdleVarTimer = 0;
+    } else {
+      this.playerIdleTimeSec += dt;
+      if (this.playerIdleTimeSec >= 2.8) {
+        this.playerIdleTimeSec = 0;
+        this.playerIdleVarTimer = 1.25;
+      }
+    }
 
-    const missionLiving = this.enemies.filter((e) => e.alive && e.isMissionEnemy).length;
-    if (missionLiving === 0) {
-      if (this.currentWaveIdx < this.stageConfig.waves.length - 1) {
-        this.currentWaveIdx++;
-        this.spawnCurrentWave();
-        this.paused = true;
-        this.bridge.onCheckpointChoices();
-      } else if (!this.bossSpawned) {
-        this.currentWaveIdx = this.stageConfig.waves.length;
-        this.spawnBoss();
-        this.paused = true;
-        this.bridge.onCheckpointChoices();
-      } else if (this.bossDefeated) {
-        this.finishStage(true);
-        return;
+    if (this.activeInterior) {
+      this.lockedEnemy = null;
+      this.targetReticle.clear();
+      this.aimLaser.clear();
+      this.updatePlayerAnimation(isMoving);
+      this.updateCameraAndWeather(dt);
+    } else {
+      this.updateChunksAroundPlayer();
+      this.updateTargeting(obstacles);
+      this.updatePlayerAnimation(isMoving);
+      this.updateShootingAndReload(dt);
+      this.updateDrone(dt, obstacles);
+      this.updateBullets(dt, obstacles);
+      this.updateEnemies(dt, obstacles);
+      this.updateTelegraphs(dt);
+      this.updateWorldInteractions(dt);
+      this.updateCameraAndWeather(dt);
+
+      const missionLiving = this.enemies.filter((e) => e.alive && e.isMissionEnemy).length;
+      if (missionLiving === 0) {
+        if (this.currentWaveIdx < this.stageConfig.waves.length - 1) {
+          this.currentWaveIdx++;
+          this.spawnCurrentWave();
+          this.paused = true;
+          this.bridge.onCheckpointChoices();
+        } else if (!this.bossSpawned) {
+          this.currentWaveIdx = this.stageConfig.waves.length;
+          this.spawnBoss();
+          this.paused = true;
+          this.bridge.onCheckpointChoices();
+        } else if (this.bossDefeated) {
+          this.finishStage(true);
+          return;
+        }
       }
     }
 
@@ -1052,6 +1135,10 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   private updatePlayerMovement(dt: number, obstacles: ObstacleRect[]): boolean {
+    if (this.buildingTransitioning) {
+      this.playerSpeedRatio = 0;
+      return false;
+    }
     let mx = this.mobileMoveVec.x;
     let my = this.mobileMoveVec.y;
 
@@ -1064,24 +1151,30 @@ export class PhaserGameScene extends Phaser.Scene {
 
     const mag = Math.hypot(mx, my);
     let moving = false;
+    this.playerPrevAimAngle = this.playerAimAngle;
     if (mag > 0.01) {
       moving = true;
       const nx = mx / Math.max(1, mag);
       const ny = my / Math.max(1, mag);
-      const step = this.stats.movementSpeed * Math.min(1, mag) * dt;
+      this.playerSpeedRatio = Math.min(1, mag);
+      const step = this.stats.movementSpeed * this.playerSpeedRatio * dt;
 
       const nextPos = this.resolveObstacleSlide(this.playerSprite.x + nx * step, this.playerSprite.y + ny * step, 17, obstacles);
       this.playerSprite.setPosition(nextPos.x, nextPos.y);
       this.playerSprite.setDepth(this.yDepth(nextPos.y));
-      this.playerShadow.setPosition(nextPos.x, nextPos.y + 20);
+      this.playerShadow.setPosition(nextPos.x, nextPos.y + 6);
 
       if (!this.lockedEnemy) {
-        this.playerAimAngle = Math.atan2(ny, nx);
+        const targetAng = Math.atan2(ny, nx);
+        this.playerAimAngle = Phaser.Math.Angle.RotateTo(this.playerAimAngle, targetAng, dt * 16);
       }
     } else {
+      this.playerSpeedRatio = 0;
       this.playerSprite.setDepth(this.yDepth(this.playerSprite.y));
-      this.playerShadow.setPosition(this.playerSprite.x, this.playerSprite.y + 20);
+      this.playerShadow.setPosition(this.playerSprite.x, this.playerSprite.y + 6);
     }
+
+    this.playerTurnDelta = Phaser.Math.Angle.Wrap(this.playerAimAngle - this.playerPrevAimAngle);
 
     if (this.hurtFlashTimer > 0) {
       this.hurtFlashTimer -= dt;
@@ -1090,33 +1183,57 @@ export class PhaserGameScene extends Phaser.Scene {
       }
     }
 
-    this.reloadBg.setPosition(this.playerSprite.x, this.playerSprite.y + 34);
-    this.reloadFill.setPosition(this.playerSprite.x, this.playerSprite.y + 34);
+    this.reloadBg.setPosition(this.playerSprite.x, this.playerSprite.y + 36);
+    this.reloadFill.setPosition(this.playerSprite.x, this.playerSprite.y + 36);
     return moving;
   }
 
   private updatePlayerAnimation(isMoving: boolean) {
-    if (this.hurtFlashTimer > 0.06 && this.anims.exists('player_hurt')) {
-      if (this.playerSprite.anims.currentAnim?.key !== 'player_hurt') {
-        this.playerSprite.play('player_hurt', true);
+    // Strict 90° Top-Down rotation facing East (+X) smoothly 360°
+    this.playerSprite.setFlipX(false);
+    this.playerSprite.setRotation(this.playerAimAngle);
+
+    // Recoil kickback applied via sprite origin & held weapon translation so hitbox physics stay locked
+    const kickRatio = Math.min(1, this.recoilKick / 16);
+    this.playerSprite.setOrigin(0.5 + kickRatio * 0.11, 0.5);
+
+    if (this.playerWeaponSprite) {
+      if (this.playerDead) {
+        this.playerWeaponSprite.setVisible(false);
+      } else {
+        const save = this.bridge.getSaveData();
+        const wKey = `tex_held_weapon_${save.equippedWeaponId}`;
+        if (this.textures.exists(wKey) && this.playerWeaponSprite.texture.key !== wKey) {
+          this.playerWeaponSprite.setTexture(wKey);
+        }
+        const forwardReach = Math.max(4, 14 - this.recoilKick * 1.15);
+        this.playerWeaponSprite.setVisible(!this.activeInterior);
+        this.playerWeaponSprite.setPosition(
+          this.playerSprite.x + Math.cos(this.playerAimAngle) * forwardReach,
+          this.playerSprite.y + Math.sin(this.playerAimAngle) * forwardReach
+        );
+        this.playerWeaponSprite.setRotation(this.playerAimAngle - kickRatio * 0.14);
+        this.playerWeaponSprite.setDepth(this.playerSprite.depth + 0.05);
+        this.playerWeaponSprite.setScale(1 - kickRatio * 0.15, 1 + kickRatio * 0.1);
       }
-      return;
     }
 
-    const { dir, flipX } = mapAngleToDirection(this.playerAimAngle);
-    this.playerSprite.setRotation(0);
-    this.playerSprite.setFlipX(flipX);
+    const state = resolvePlayerAnimState({
+      dead: this.playerDead,
+      hurtTimer: this.hurtFlashTimer,
+      collectLootTimer: this.playerCollectLootTimer,
+      interactTimer: this.playerInteractTimer,
+      isReloading: this.isReloading,
+      continuousFire: this.playerContinuousFireSec >= 0.25,
+      shootAnimTimer: this.playerShootAnimTimer,
+      hasAimTarget: Boolean(this.lockedEnemy),
+      isMoving,
+      speedRatio: this.playerSpeedRatio,
+      turnDeltaRad: this.playerTurnDelta,
+      idleVarActive: this.playerIdleVarTimer > 0,
+    });
 
-    let state = 'idle';
-    if (this.isReloading) {
-      state = 'reload';
-    } else if (this.playerShootAnimTimer > 0) {
-      state = 'shoot';
-    } else if (isMoving) {
-      state = 'walk';
-    }
-
-    const animKey = `player_${state}_${dir}`;
+    const animKey = `alien_${state}`;
     if (this.anims.exists(animKey) && this.playerSprite.anims.currentAnim?.key !== animKey) {
       this.playerSprite.play(animKey, true);
     }
@@ -1233,7 +1350,7 @@ export class PhaserGameScene extends Phaser.Scene {
 
   private updateShootingAndReload(dt: number) {
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
-    if (this.recoilKick > 0) this.recoilKick = Math.max(0, this.recoilKick - dt * 28);
+    if (this.recoilKick > 0) this.recoilKick = Math.max(0, this.recoilKick - dt * 52);
 
     if (this.isReloading) {
       this.reloadElapsed += dt;
@@ -1251,6 +1368,11 @@ export class PhaserGameScene extends Phaser.Scene {
     }
 
     const fireHeld = this.mouseFireHeld || this.touchFireHeld;
+    if (fireHeld) {
+      this.playerContinuousFireSec += dt;
+    } else {
+      this.playerContinuousFireSec = 0;
+    }
     if (!fireHeld || this.fireCooldown > 0) return;
 
     if (this.ammo <= 0) {
@@ -1264,8 +1386,22 @@ export class PhaserGameScene extends Phaser.Scene {
     const pellets = wep.pellets ?? 1;
     const maxSpread = (1 - this.stats.accuracy) * 0.36 + (pellets > 1 ? 0.14 : 0);
 
-    const muzzleX = this.playerSprite.x + Math.cos(angle) * (wep.barrelLength + 10);
-    const muzzleY = this.playerSprite.y + Math.sin(angle) * (wep.barrelLength + 10);
+    const recoilImpulse =
+      wep.category === 'Sniper Rifle'
+        ? 14.5
+        : wep.category === 'Shotgun'
+          ? 13.5
+          : wep.category === 'Assault Rifle'
+            ? 8.0
+            : wep.category === 'Pistol'
+              ? 7.2
+              : wep.category === 'Light Machine Gun'
+                ? 6.6
+                : 5.5;
+    this.recoilKick = Math.min(16, recoilImpulse);
+
+    const muzzleX = this.playerSprite.x + Math.cos(angle) * (wep.barrelLength + 10 - this.recoilKick * 0.35);
+    const muzzleY = this.playerSprite.y + Math.sin(angle) * (wep.barrelLength + 10 - this.recoilKick * 0.35);
 
     for (let p = 0; p < pellets; p++) {
       const spread = (Math.random() - 0.5) * 2 * maxSpread;
@@ -1456,12 +1592,13 @@ export class PhaserGameScene extends Phaser.Scene {
 
     e.health -= finalDmg;
     e.hitFlashTimer = 0.08;
+    e.hurtAnimTimer = 0.16;
     e.sprite.setTint(0xfef08a);
     if (slowsTarget && Math.random() < 0.2) e.slowTimer = 1.6;
 
     this.sessionDamageDealt += finalDmg;
     audioSystem.playHit(isCrit);
-    this.spawnImpactSpark(e.sprite.x, e.sprite.y, isCrit ? 0xf59e0b : 0xef4444, isCrit ? 8 : 5);
+    this.spawnImpactSpark(e.sprite.x, e.sprite.y, isCrit ? 0x22d3ee : 0xa3e635, isCrit ? 8 : 5);
 
     if (isCrit && this.stats.activeSets.some((s) => s.setId === 'assault' && s.unlockedTiers.includes(5))) {
       this.playerHealth = Math.min(this.stats.maxHealth, this.playerHealth + 4);
@@ -1476,10 +1613,30 @@ export class PhaserGameScene extends Phaser.Scene {
   private handleEnemyKilled(e: ActiveEnemy) {
     const ex = e.sprite.x;
     const ey = e.sprite.y;
+    const rot = e.sprite.rotation;
+    const dSize = e.cfg.isBoss ? Math.round(e.cfg.radius * 3.15) : Math.round(e.cfg.radius * 3.1);
     this.spawnExplosionVfx(ex, ey, e.cfg.isBoss ? 1.5 : 0.72, e.cfg.accentHex);
+
+    // Play non-blocking enemy death animation sprite fading cleanly on floor
+    if (this.anims.exists(`enemy_death_${e.cfg.id}`)) {
+      const corpse = this.add
+        .sprite(ex, ey, `sheet_enemy_${e.cfg.id}`, 21)
+        .setDisplaySize(dSize, dSize)
+        .setRotation(rot)
+        .setDepth(4);
+      corpse.play(`enemy_death_${e.cfg.id}`);
+      this.tweens.add({
+        targets: corpse,
+        alpha: 0,
+        duration: 520,
+        delay: 140,
+        onComplete: () => corpse.destroy(),
+      });
+    }
 
     e.sprite.destroy();
     e.shadow.destroy();
+    e.roleRing?.destroy();
     e.hpBg.destroy();
     e.hpFill.destroy();
 
@@ -1543,20 +1700,25 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   private damagePlayer(rawDamage: number) {
-    if (this.stageEnded) return;
+    if (this.stageEnded || this.playerDead) return;
     const dmg = Math.max(1, Math.round(rawDamage * (1 - this.stats.damageReduction)));
     this.playerHealth -= dmg;
     this.sessionDamageReceived += dmg;
-    this.hurtFlashTimer = 0.14;
+    this.hurtFlashTimer = 0.16;
     this.playerSprite.setTint(0xef4444);
     this.shakeIntensity = Math.max(this.shakeIntensity, 4.5);
 
     if (this.playerHealth <= 0) {
       this.playerHealth = 0;
-      if (this.anims.exists('player_death')) {
-        this.playerSprite.play('player_death', true);
+      this.playerDead = true;
+      this.mouseFireHeld = false;
+      this.touchFireHeld = false;
+      if (this.anims.exists('alien_death')) {
+        this.playerSprite.play('alien_death', true);
       }
-      this.finishStage(false, 'killed');
+      this.time.delayedCall(620, () => {
+        this.finishStage(false, 'killed');
+      });
     }
   }
 
@@ -1575,14 +1737,19 @@ export class PhaserGameScene extends Phaser.Scene {
       if (e.slowTimer > 0) e.slowTimer -= dt;
       if (e.attackCooldown > 0) e.attackCooldown -= dt;
       if (e.specialCooldown > 0) e.specialCooldown -= dt;
+      if (e.prepareAnimTimer > 0) e.prepareAnimTimer = Math.max(0, e.prepareAnimTimer - dt);
       if (e.attackAnimTimer > 0) e.attackAnimTimer = Math.max(0, e.attackAnimTimer - dt);
+      if (e.rangedAnimTimer > 0) e.rangedAnimTimer = Math.max(0, e.rangedAnimTimer - dt);
+      if (e.hurtAnimTimer > 0) e.hurtAnimTimer = Math.max(0, e.hurtAnimTimer - dt);
 
       const dist = Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, this.playerSprite.x, this.playerSprite.y);
       const angleToPlayer = Phaser.Math.Angle.Between(e.sprite.x, e.sprite.y, this.playerSprite.x, this.playerSprite.y);
 
-      // Keep 2.5D enemy upright and mirror horizontally based on player position
-      e.sprite.setRotation(0);
-      e.sprite.setFlipX(this.playerSprite.x < e.sprite.x);
+      // Strict 90° top-down facing: rotate cleanly toward player 360° (no 2.5D flipX)
+      e.prevRotRad = e.sprite.rotation;
+      e.sprite.setFlipX(false);
+      e.sprite.setRotation(Phaser.Math.Angle.RotateTo(e.sprite.rotation, angleToPlayer, dt * 8.5));
+      const enemyTurnDelta = Phaser.Math.Angle.Wrap(e.sprite.rotation - e.prevRotRad);
 
       if (e.cfg.isBoss) {
         if (e.health < e.maxHealth * 0.5 && e.phase === 1) {
@@ -1598,7 +1765,7 @@ export class PhaserGameScene extends Phaser.Scene {
         }
       } else if (e.cfg.id === 'grenadier' && dist < e.cfg.attackRange && e.specialCooldown <= 0) {
         this.spawnTelegraph(this.playerSprite.x, this.playerSprite.y, 64, 1.05, e.cfg.damage);
-        e.attackAnimTimer = 0.25;
+        e.rangedAnimTimer = 0.28;
         e.specialCooldown = 3.4;
       }
 
@@ -1614,13 +1781,18 @@ export class PhaserGameScene extends Phaser.Scene {
         e.sprite.setPosition(resolved.x, resolved.y);
       }
       e.sprite.setDepth(this.yDepth(e.sprite.y));
-      e.shadow.setPosition(e.sprite.x, e.sprite.y + e.cfg.radius * 0.65);
+      e.shadow.setPosition(e.sprite.x, e.sprite.y + 6);
+      e.roleRing?.setPosition(e.sprite.x, e.sprite.y + 4);
+
+      if (dist <= e.cfg.attackRange + 32 && e.attackCooldown > 0 && e.attackCooldown < 0.22 && e.prepareAnimTimer <= 0) {
+        e.prepareAnimTimer = 0.2;
+      }
 
       if (dist <= e.cfg.attackRange + 8 && e.attackCooldown <= 0) {
         if (e.cfg.attackRange <= 75) {
           this.damagePlayer(e.cfg.damage);
           e.attackCooldown = 1 / e.cfg.attackRate;
-          e.attackAnimTimer = 0.24;
+          e.attackAnimTimer = 0.28;
         } else if (this.hasLineOfSight(e.sprite.x, e.sprite.y, this.playerSprite.x, this.playerSprite.y, obstacles)) {
           const burst = e.cfg.category === 'elite' ? 2 : 1;
           for (let k = 0; k < burst; k++) {
@@ -1643,16 +1815,21 @@ export class PhaserGameScene extends Phaser.Scene {
             });
           }
           e.attackCooldown = 1 / e.cfg.attackRate;
-          e.attackAnimTimer = 0.24;
+          e.rangedAnimTimer = 0.26;
         }
       }
 
-      const targetAnim =
-        e.attackAnimTimer > 0
-          ? `enemy_attack_${e.cfg.id}`
-          : isMoving
-            ? `enemy_walk_${e.cfg.id}`
-            : `enemy_idle_${e.cfg.id}`;
+      const targetState = resolveEnemyAnimState({
+        alive: e.alive,
+        hurtTimer: e.hurtAnimTimer,
+        rangedAnimTimer: e.rangedAnimTimer,
+        attackAnimTimer: e.attackAnimTimer,
+        prepareAnimTimer: e.prepareAnimTimer,
+        turnDeltaRad: enemyTurnDelta,
+        isMoving,
+        isRunning: e.cfg.speed >= 120 || e.slowTimer <= 0 && e.phase === 2,
+      });
+      const targetAnim = `enemy_${targetState}_${e.cfg.id}`;
       if (this.anims.exists(targetAnim) && e.sprite.anims.currentAnim?.key !== targetAnim) {
         e.sprite.play(targetAnim, true);
       }
@@ -1877,10 +2054,34 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   private getNearbyInteractable():
+    | { type: 'interior_exit' }
+    | { type: 'interior_node'; node: InteriorLootNode }
+    | { type: 'building_door'; building: BuildingData }
     | { type: 'ruin'; ruin: RuinData }
     | { type: 'event'; event: WorldEventData; cacheIndex?: number }
     | null {
+    if (this.activeInterior) {
+      for (const node of this.activeInterior.layout.lootNodes) {
+        if (node.collected) continue;
+        const d = Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, node.x, node.y);
+        if (d < 78) return { type: 'interior_node', node };
+      }
+      const dExit = Phaser.Math.Distance.Between(
+        this.playerSprite.x,
+        this.playerSprite.y,
+        this.activeInterior.layout.exitPadX,
+        this.activeInterior.layout.exitPadY
+      );
+      if (dExit < 78) return { type: 'interior_exit' };
+      return null;
+    }
+
     for (const chunk of this.loadedChunks.values()) {
+      if (chunk.data.building) {
+        const b = this.persistentBuildings.get(chunk.data.building.id) ?? chunk.data.building;
+        const dDoor = Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, b.doorX, b.doorY + 14);
+        if (dDoor < 82) return { type: 'building_door', building: b };
+      }
       if (chunk.data.ruin) {
         const r = this.persistentRuins.get(chunk.data.ruin.id) ?? chunk.data.ruin;
         const d = Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, r.x, r.y);
@@ -2104,11 +2305,253 @@ export class PhaserGameScene extends Phaser.Scene {
     }
   }
 
+  private beginEnterBuildingSequence(b: BuildingData) {
+    if (this.buildingTransitioning || this.activeInterior) return;
+    this.buildingTransitioning = true;
+    this.playerInteractTimer = 0.36;
+    audioSystem.playUiClick(760);
+
+    const vis = this.loadedChunks.get(b.chunkKey);
+    vis?.buildingSprite?.setTexture('tex_building_half');
+    this.spawnImpactSpark(b.doorX, b.doorY, 0x22d3ee, 10);
+
+    this.time.delayedCall(120, () => {
+      vis?.buildingSprite?.setTexture('tex_building_open');
+    });
+
+    this.time.delayedCall(260, () => {
+      if (this.stageEnded || !this.sys?.isActive()) return;
+      this.enterBuildingInterior(b);
+      this.buildingTransitioning = false;
+    });
+  }
+
+  private enterBuildingInterior(b: BuildingData) {
+    const save = this.bridge.getSaveData();
+    const t = getTranslations(save.settings.language);
+    const labelFont = t.meta.dir === 'rtl' ? 'Vazirmatn, sans-serif' : 'Plus Jakarta Sans, sans-serif';
+    const lootedSet = new Set(save.lootedBuildingContainers ?? []);
+    const layout = createBuildingInteriorLayout(b, lootedSet, this.stageConfig.stageNumber);
+
+    const visualObjects: Phaser.GameObjects.GameObject[] = [];
+    const nodeSprites = new Map<string, Phaser.GameObjects.Image>();
+    const nodeRings = new Map<string, Phaser.GameObjects.Arc>();
+
+    // Dark void chamber backdrop around interior floor
+    const backdrop = this.add
+      .rectangle(layout.floorX, layout.floorY, layout.floorW + 1200, layout.floorH + 900, 0x050914, 1)
+      .setDepth(0);
+    visualObjects.push(backdrop);
+
+    // Interior metallic deck tiled seamlessly
+    const floorTile = this.add
+      .tileSprite(layout.floorX, layout.floorY, layout.floorW, layout.floorH, 'tex_interior_floor')
+      .setDepth(1);
+    visualObjects.push(floorTile);
+
+    // Subtle interior cyan perimeter lighting frame
+    const glowFrame = this.add
+      .rectangle(layout.floorX, layout.floorY, layout.floorW - 6, layout.floorH - 6)
+      .setStrokeStyle(3, 0x22d3ee, 0.35)
+      .setDepth(2);
+    visualObjects.push(glowFrame);
+
+    // Perimeter metallic bulkhead walls (N, S, E, W)
+    const wallCountX = 5;
+    for (let i = 0; i < wallCountX; i++) {
+      const wx = layout.floorX - layout.floorW * 0.5 + 58 + i * 115;
+      const wTop = this.add.image(wx, layout.floorY - layout.floorH * 0.5 - 12, 'tex_interior_wall').setDisplaySize(120, 44).setDepth(12);
+      const wBot = this.add.image(wx, layout.floorY + layout.floorH * 0.5 + 12, 'tex_interior_wall').setDisplaySize(120, 44).setDepth(12);
+      visualObjects.push(wTop, wBot);
+    }
+    const wallCountY = 4;
+    for (let i = 0; i < wallCountY; i++) {
+      const wy = layout.floorY - layout.floorH * 0.5 + 56 + i * 112;
+      const wLeft = this.add.image(layout.floorX - layout.floorW * 0.5 - 12, wy, 'tex_interior_wall').setRotation(Math.PI / 2).setDisplaySize(116, 44).setDepth(12);
+      const wRight = this.add.image(layout.floorX + layout.floorW * 0.5 + 12, wy, 'tex_interior_wall').setRotation(Math.PI / 2).setDisplaySize(116, 44).setDepth(12);
+      visualObjects.push(wLeft, wRight);
+    }
+
+    // Decorative background consoles & cryo pods
+    for (const d of layout.decor) {
+      const key = d.kind === 'console' ? 'tex_interior_console' : 'tex_interior_cryopod';
+      const dsp = this.add.image(d.x, d.y, key).setDisplaySize(d.w + 18, d.h + 18).setDepth(this.yDepth(d.y));
+      visualObjects.push(dsp);
+    }
+
+    // South Exit Airlock Pad
+    const exitPad = this.add.image(layout.exitPadX, layout.exitPadY, 'tex_interior_exit_pad').setDisplaySize(104, 64).setDepth(3);
+    const exitLabel = this.add
+      .text(layout.exitPadX, layout.exitPadY - 38, t.hud.exitBuildingLabel, {
+        fontFamily: labelFont,
+        fontSize: '11px',
+        color: '#34d399',
+        backgroundColor: 'rgba(6,12,24,0.88)',
+        padding: { x: 6, y: 2 },
+      })
+      .setOrigin(0.5)
+      .setDepth(18);
+    visualObjects.push(exitPad, exitLabel);
+
+    // Interactive Loot Nodes (Chests, Holo Consoles, Cryo Caches)
+    for (const node of layout.lootNodes) {
+      const texKey =
+        node.kind === 'chest'
+          ? node.collected
+            ? 'tex_interior_chest_opened'
+            : 'tex_interior_chest'
+          : node.kind === 'console'
+            ? 'tex_interior_console'
+            : 'tex_interior_cryopod';
+
+      const ring = this.add
+        .circle(node.x, node.y, 40, node.collected ? 0x334155 : 0xfbbf24, node.collected ? 0.08 : 0.16)
+        .setStrokeStyle(2, node.collected ? 0x475569 : 0x22d3ee, node.collected ? 0.3 : 0.85)
+        .setDepth(3);
+      const sp = this.add.image(node.x, node.y, texKey).setDisplaySize(68, 68).setDepth(this.yDepth(node.y));
+      if (node.collected) {
+        sp.setAlpha(0.55);
+      }
+      visualObjects.push(ring, sp);
+      nodeSprites.set(node.id, sp);
+      nodeRings.set(node.id, ring);
+    }
+
+    this.activeInterior = {
+      layout,
+      exteriorReturnX: b.doorX,
+      exteriorReturnY: b.doorY + 34,
+      visualObjects,
+      nodeSprites,
+      nodeRings,
+      exitLabel,
+    };
+
+    // Hide bullets & pause exterior clutter visually inside room
+    this.playerSprite.setPosition(layout.spawnX, layout.spawnY);
+    this.playerShadow.setPosition(layout.spawnX, layout.spawnY + 6);
+    this.playerAimAngle = -Math.PI / 2;
+    this.playerSprite.setRotation(this.playerAimAngle);
+    this.cameras.main.centerOn(layout.spawnX, layout.spawnY);
+    this.cameras.main.flash(180, 12, 32, 48, false);
+
+    const bName = getLocalizedBuildingName(save.settings.language, b.buildingType, b.nameIndex);
+    this.bridge.onToast(formatTemplate(t.notifications.enteredBuilding, { name: bName }), 'info');
+    this.pushHudSnapshot();
+  }
+
+  private exitBuildingInterior() {
+    if (!this.activeInterior || this.buildingTransitioning) return;
+    this.buildingTransitioning = true;
+    const retX = this.activeInterior.exteriorReturnX;
+    const retY = this.activeInterior.exteriorReturnY;
+    const b = this.activeInterior.layout.building;
+    const vis = this.loadedChunks.get(b.chunkKey);
+
+    audioSystem.playUiClick(620);
+    this.playerInteractTimer = 0.25;
+    this.destroyActiveInterior();
+
+    this.playerSprite.setPosition(retX, retY);
+    this.playerShadow.setPosition(retX, retY + 6);
+    this.playerAimAngle = Math.PI / 2;
+    this.playerSprite.setRotation(this.playerAimAngle);
+    this.cameras.main.centerOn(retX, retY);
+    this.cameras.main.flash(160, 8, 16, 28, false);
+
+    // Close exterior door cleanly behind player
+    this.time.delayedCall(220, () => {
+      vis?.buildingSprite?.setTexture('tex_building_closed');
+      this.buildingTransitioning = false;
+    });
+    this.pushHudSnapshot();
+  }
+
   private tryInteractNearby() {
+    if (this.buildingTransitioning) return;
     const target = this.getNearbyInteractable();
     if (!target) return;
     const save = this.bridge.getSaveData();
     const t = getTranslations(save.settings.language);
+
+    if (target.type === 'building_door') {
+      this.beginEnterBuildingSequence(target.building);
+      return;
+    }
+
+    if (target.type === 'interior_exit') {
+      this.exitBuildingInterior();
+      return;
+    }
+
+    if (target.type === 'interior_node' && this.activeInterior) {
+      const node = target.node;
+      if (node.collected) return;
+      if (save.lootedBuildingContainers?.includes(node.id)) {
+        node.collected = true;
+        return;
+      }
+
+      node.collected = true;
+      this.playerCollectLootTimer = 0.44;
+      this.spawnImpactSpark(node.x, node.y, 0x22d3ee, 14);
+      audioSystem.playLootChime();
+
+      const sp = this.activeInterior.nodeSprites.get(node.id);
+      if (sp) {
+        if (node.kind === 'chest') sp.setTexture('tex_interior_chest_opened');
+        sp.setAlpha(0.55);
+      }
+      const ring = this.activeInterior.nodeRings.get(node.id);
+      if (ring) {
+        ring.setFillStyle(0x334155, 0.08);
+        ring.setStrokeStyle(2, 0x475569, 0.3);
+      }
+
+      const b = this.activeInterior.layout.building;
+      const allCleared = this.activeInterior.layout.lootNodes.every((n) => n.collected);
+      if (allCleared) {
+        b.cleared = true;
+        this.persistentBuildings.set(b.id, b);
+        const vis = this.loadedChunks.get(b.chunkKey);
+        vis?.buildingLabel?.setText(t.hud.buildingClearedLabel).setColor('#34d399');
+        vis?.buildingDoorGlow?.setFillStyle(0x10b981, 0.24).setStrokeStyle(2, 0x34d399, 0.72);
+      }
+
+      this.sessionCoins += node.rewardCoins;
+      this.sessionGems += node.rewardGems;
+      this.sessionMaterials += node.rewardMaterials;
+      this.sessionScore += node.rewardScore;
+      if (node.guaranteedItem) {
+        this.sessionLoot.push(node.guaranteedItem);
+      }
+
+      this.bridge.onCollectLoot({
+        coins: node.rewardCoins,
+        gems: node.rewardGems || undefined,
+        materials: node.rewardMaterials || undefined,
+        score: node.rewardScore,
+        key: node.bonusKey,
+        item: node.guaranteedItem,
+        buildingContainerId: node.id,
+        buildingClearedId: allCleared ? b.id : undefined,
+      });
+
+      this.bridge.onToast(
+        formatTemplate(t.notifications.buildingLootCollected, {
+          coins: node.rewardCoins,
+          materials: node.rewardMaterials,
+        }),
+        'loot'
+      );
+      if (node.guaranteedItem) {
+        const rarityLabel = t.enums.rarities[node.guaranteedItem.rarity] ?? node.guaranteedItem.rarity;
+        const itemName = t.catalog.equipment[node.guaranteedItem.templateId]?.name ?? node.guaranteedItem.name;
+        this.bridge.onToast(formatTemplate(t.notifications.lootDrop, { rarity: rarityLabel, name: itemName }), 'loot');
+      }
+      this.pushHudSnapshot();
+      return;
+    }
 
     if (target.type === 'ruin') {
       const r = target.ruin;
@@ -2120,6 +2563,7 @@ export class PhaserGameScene extends Phaser.Scene {
         return;
       }
 
+      this.playerCollectLootTimer = 0.45;
       r.opened = true;
       r.discovered = true;
       this.persistentRuins.set(r.id, r);
@@ -2142,7 +2586,7 @@ export class PhaserGameScene extends Phaser.Scene {
       this.sessionLoot.push(item);
 
       audioSystem.playLootChime();
-      this.spawnImpactSpark(r.x, r.y, 0xfbbf24, 16);
+      this.spawnImpactSpark(r.x, r.y, 0x22d3ee, 16);
       this.bridge.onCollectLoot({
         coins: bonusCoins,
         gems: bonusGems,
@@ -2159,6 +2603,7 @@ export class PhaserGameScene extends Phaser.Scene {
       );
     } else if (target.type === 'event') {
       const ev = target.event;
+      this.playerInteractTimer = 0.34;
       if (ev.type === 'equipment_warehouse') {
         const whState = this.warehouseStates.get(ev.id) ?? createActiveEventState(ev);
         this.warehouseStates.set(ev.id, whState);
@@ -2166,7 +2611,7 @@ export class PhaserGameScene extends Phaser.Scene {
         const res = openWarehouseCache(whState, idx);
         if (!res.newlyOpened) return;
 
-        // Destroy the specific crate/locker visual for this node
+        this.playerCollectLootTimer = 0.4;
         const node = whState.caches[idx];
         this.spawnImpactSpark(node.x, node.y, 0x38bdf8, 10);
         for (const vis of this.loadedChunks.values()) {
@@ -2351,7 +2796,14 @@ export class PhaserGameScene extends Phaser.Scene {
 
     const nearby = this.getNearbyInteractable();
     let nearbyInteractPrompt: string | null = null;
-    if (nearby?.type === 'ruin') {
+    if (nearby?.type === 'interior_exit') {
+      nearbyInteractPrompt = t.hud.exitBuildingPrompt;
+    } else if (nearby?.type === 'interior_node') {
+      nearbyInteractPrompt = t.hud.collectContainerPrompt;
+    } else if (nearby?.type === 'building_door') {
+      const bName = getLocalizedBuildingName(lang, nearby.building.buildingType, nearby.building.nameIndex);
+      nearbyInteractPrompt = formatTemplate(t.hud.enterBuildingPrompt, { name: bName });
+    } else if (nearby?.type === 'ruin') {
       const kCount = save.keys[nearby.ruin.ruinType] ?? 0;
       const ruinName = getLocalizedRuinName(lang, nearby.ruin.ruinType, getRuinNameIndex(nearby.ruin));
       const keyName = t.enums.keys[nearby.ruin.ruinType] ?? nearby.ruin.ruinType;
@@ -2377,6 +2829,18 @@ export class PhaserGameScene extends Phaser.Scene {
         nearbyInteractPrompt = formatTemplate(t.hud.securePrompt, { title: evTitle });
       }
     }
+
+    const insideBuilding = this.activeInterior
+      ? {
+          name: getLocalizedBuildingName(
+            lang,
+            this.activeInterior.layout.building.buildingType,
+            this.activeInterior.layout.building.nameIndex
+          ),
+          chestsRemaining: this.activeInterior.layout.lootNodes.filter((n) => !n.collected).length,
+          totalChests: this.activeInterior.layout.lootNodes.length,
+        }
+      : null;
 
     const hud: HudSnapshot = {
       health: Math.max(0, Math.round(this.playerHealth)),
@@ -2414,9 +2878,10 @@ export class PhaserGameScene extends Phaser.Scene {
       compassDistancePx,
       nearbyInteractPrompt,
       activeEventText: this.formatActiveEventHudText(lang),
+      insideBuilding,
       minimap: {
-        playerX: this.playerSprite.x,
-        playerY: this.playerSprite.y,
+        playerX: this.activeInterior ? this.activeInterior.exteriorReturnX : this.playerSprite.x,
+        playerY: this.activeInterior ? this.activeInterior.exteriorReturnY : this.playerSprite.y,
         playerRotation: this.playerAimAngle,
         objectiveX: objX,
         objectiveY: objY,
@@ -2439,6 +2904,11 @@ export class PhaserGameScene extends Phaser.Scene {
         events: [...this.persistentEvents.values()]
           .filter((ev) => !this.completedEvents.has(ev.id))
           .map((ev) => ({ x: ev.x, y: ev.y, type: ev.type })),
+        buildings: [...this.persistentBuildings.values()].map((b) => ({
+          x: b.x,
+          y: b.y,
+          cleared: b.cleared,
+        })),
       },
     };
 

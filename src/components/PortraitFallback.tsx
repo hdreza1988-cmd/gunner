@@ -56,24 +56,24 @@ export function PortraitFallback({ language }: PortraitFallbackProps) {
   return (
     <div
       dir={t.meta.dir}
-      className="fixed inset-0 z-[100] bg-[#0B0E11]/96 overflow-y-auto flex items-center justify-center p-5 safe-area-overlay"
+      className="fixed inset-0 z-[100] bg-[#091326]/96 overflow-y-auto flex items-center justify-center p-5 safe-area-overlay"
       role="dialog"
       aria-modal="true"
       aria-label={t.orientation.title}
     >
-      <div className="w-full max-w-sm bg-[#14191F] border border-amber-500/70 rounded-md p-6 text-center space-y-4 shadow-2xl my-auto">
-        <div className="w-14 h-14 mx-auto rounded-full bg-amber-500/15 border border-amber-500/60 flex items-center justify-center text-amber-400">
+      <div className="w-full max-w-sm bg-[#101d36] border-2 border-cyan-400/75 rounded-xl p-6 text-center space-y-4 shadow-2xl my-auto">
+        <div className="w-14 h-14 mx-auto rounded-full bg-cyan-500/15 border-2 border-cyan-400/60 flex items-center justify-center text-cyan-300">
           <RotateCw className="w-7 h-7 animate-pulse" />
         </div>
 
         <div className="space-y-1.5">
-          <h2 className="font-display text-xl font-bold text-stone-100">{t.orientation.title}</h2>
-          <p className="text-xs text-stone-300 leading-relaxed">{t.orientation.subtitle}</p>
+          <h2 className="font-display text-xl font-bold text-slate-100">{t.orientation.title}</h2>
+          <p className="text-xs text-slate-300 leading-relaxed">{t.orientation.subtitle}</p>
         </div>
 
         <p
-          className={`text-[11px] leading-relaxed bg-[#0B0E11] border rounded p-3 transition-colors ${
-            lockAttemptedMsg ? 'border-amber-500/80 text-amber-300 font-medium' : 'border-stone-800 text-stone-400'
+          className={`text-[11px] leading-relaxed bg-[#091326] border-2 rounded-lg p-3 transition-colors ${
+            lockAttemptedMsg ? 'border-cyan-400/80 text-cyan-200 font-medium' : 'border-cyan-500/30 text-slate-300'
           }`}
         >
           {t.orientation.browserNote}
@@ -83,7 +83,7 @@ export function PortraitFallback({ language }: PortraitFallbackProps) {
           <button
             type="button"
             onClick={handleLockClick}
-            className="w-full py-2.5 px-4 rounded bg-amber-600 hover:bg-amber-500 text-stone-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-2.5 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-2 border-slate-950 shadow-[0_3px_0_#083344] font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
           >
             <Maximize2 className="w-4 h-4" />
             <span>{t.orientation.lockLandscapeBtn}</span>
@@ -92,7 +92,7 @@ export function PortraitFallback({ language }: PortraitFallbackProps) {
           <button
             type="button"
             onClick={() => setDismissed(true)}
-            className="w-full py-2 px-4 rounded bg-stone-800 hover:bg-stone-700 text-stone-300 text-xs font-medium cursor-pointer"
+            className="w-full py-2 px-4 rounded-xl bg-[#091326] hover:bg-[#16284a] border border-cyan-500/35 text-slate-200 text-xs font-medium cursor-pointer"
           >
             {t.orientation.continueAnywayBtn}
           </button>

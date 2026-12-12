@@ -11,19 +11,71 @@ import {
   getAmbushSpawnIds,
   openWarehouseCache,
 } from '../src/game/worldEvents';
+import { DEFAULT_AVATAR_ID } from '../src/data/avatars';
+import { createBuildingInteriorLayout } from '../src/game/buildingInteriors';
 import { createInitialSaveData, migrateSaveData } from '../src/systems/persistence';
+import { computePlayerStats } from '../src/systems/statCalculator';
 import { generateChunk } from '../src/systems/worldGenerator';
-import { WorldEventData } from '../src/types/game';
+import { BuildingData, WorldEventData } from '../src/types/game';
 
-test('migrateSaveData safely upgrades legacy saves missing completedWorldEvents', () => {
+test('migrateSaveData safely upgrades legacy saves missing completedWorldEvents and building fields', () => {
   const fresh = createInitialSaveData();
   const legacyRaw = { ...fresh } as Record<string, unknown>;
   delete legacyRaw.completedWorldEvents;
   delete legacyRaw.openedRuins;
+  delete legacyRaw.lootedBuildingContainers;
+  delete legacyRaw.clearedBuildings;
 
   const migrated = migrateSaveData(legacyRaw);
   assert.deepEqual(migrated.completedWorldEvents, []);
   assert.deepEqual(migrated.openedRuins, []);
+  assert.deepEqual(migrated.lootedBuildingContainers, []);
+  assert.deepEqual(migrated.clearedBuildings, []);
+  assert.equal(migrated.avatarId, DEFAULT_AVATAR_ID);
+
+  const withValidAvatar = migrateSaveData({ ...fresh, avatarId: 'nova_alien' });
+  assert.equal(withValidAvatar.avatarId, 'nova_alien');
+
+  const withInvalidAvatar = migrateSaveData({ ...fresh, avatarId: 'nonexistent_avatar' });
+  assert.equal(withInvalidAvatar.avatarId, DEFAULT_AVATAR_ID);
+});
+
+test('computePlayerStats computes positive overall, attack, defense, and strike power metrics', () => {
+  const save = createInitialSaveData();
+  const stats = computePlayerStats(save);
+  assert.ok(stats.totalPower > 0);
+  assert.ok(stats.attackPower > 0);
+  assert.ok(stats.defensePower > 0);
+  assert.ok(stats.strikePower > 0);
+});
+
+test('generateChunk spawns guaranteed enterable building in (0,-1) and builds deterministic interior layout', () => {
+  const seed = 424242;
+  const chunk = generateChunk(seed, 0, -1, 'forest', new Set(), new Set(), new Set(), new Set());
+  assert.ok(chunk.building, 'Expected guaranteed building in chunk (0,-1)');
+  const building: BuildingData = chunk.building;
+  assert.equal(building.cleared, false);
+
+  const revisited = generateChunk(
+    seed,
+    0,
+    -1,
+    'forest',
+    new Set(),
+    new Set(),
+    new Set(),
+    new Set([building.id])
+  );
+  assert.equal(revisited.building?.cleared, true);
+
+  const looted = new Set([`${building.id}_node_0`]);
+  const layout = createBuildingInteriorLayout(building, looted, 2);
+  assert.equal(layout.floorW, 576);
+  assert.equal(layout.floorH, 448);
+  assert.ok(layout.walls.length >= 4);
+  assert.ok(layout.lootNodes.length >= 3);
+  assert.equal(layout.lootNodes[0].collected, true);
+  assert.equal(layout.lootNodes[1].collected, false);
 });
 
 test('generateChunk omits completed world events on revisit or stage restart', () => {

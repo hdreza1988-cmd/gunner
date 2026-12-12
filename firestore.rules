@@ -1,0 +1,245 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidPlayerProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'callsign',
+          'avatarId',
+          'playerId',
+          'highestCompletedStage',
+          'competitiveScore',
+          'overallPower',
+          'attackPower',
+          'defensePower',
+          'strikePower',
+          'saveData',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'callsign',
+          'avatarId',
+          'playerId',
+          'highestCompletedStage',
+          'competitiveScore',
+          'overallPower',
+          'attackPower',
+          'defensePower',
+          'strikePower',
+          'saveData',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.callsign is string
+        && data.callsign.size() >= 1
+        && data.callsign.size() <= 24
+        && data.avatarId is string
+        && data.avatarId.size() >= 1
+        && data.avatarId.size() <= 40
+        && data.avatarId.matches('^[a-z0-9_\\-]+$')
+        && data.playerId is string
+        && data.playerId.size() >= 1
+        && data.playerId.size() <= 32
+        && data.highestCompletedStage is int
+        && data.highestCompletedStage >= 0
+        && data.highestCompletedStage <= 1000
+        && data.competitiveScore is int
+        && data.competitiveScore >= 0
+        && data.competitiveScore <= 100000000
+        && data.overallPower is int
+        && data.overallPower >= 0
+        && data.overallPower <= 10000000
+        && data.attackPower is int
+        && data.attackPower >= 0
+        && data.attackPower <= 10000000
+        && data.defensePower is int
+        && data.defensePower >= 0
+        && data.defensePower <= 10000000
+        && data.strikePower is int
+        && data.strikePower >= 0
+        && data.strikePower <= 10000000
+        && data.saveData is map
+        && data.saveData.keys().size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'callsign',
+          'avatarId',
+          'isPublic',
+          'competitiveScore',
+          'highestCompletedStage',
+          'overallPower',
+          'attackPower',
+          'defensePower',
+          'strikePower',
+          'totalKills',
+          'totalBossesDefeated',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'callsign',
+          'avatarId',
+          'isPublic',
+          'competitiveScore',
+          'highestCompletedStage',
+          'overallPower',
+          'attackPower',
+          'defensePower',
+          'strikePower',
+          'totalKills',
+          'totalBossesDefeated',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.callsign is string
+        && data.callsign.size() >= 1
+        && data.callsign.size() <= 24
+        && data.avatarId is string
+        && data.avatarId.size() >= 1
+        && data.avatarId.size() <= 40
+        && data.avatarId.matches('^[a-z0-9_\\-]+$')
+        && data.isPublic is bool
+        && data.isPublic == true
+        && data.competitiveScore is int
+        && data.competitiveScore >= 0
+        && data.competitiveScore <= 100000000
+        && data.highestCompletedStage is int
+        && data.highestCompletedStage >= 0
+        && data.highestCompletedStage <= 1000
+        && data.overallPower is int
+        && data.overallPower >= 0
+        && data.overallPower <= 10000000
+        && data.attackPower is int
+        && data.attackPower >= 0
+        && data.attackPower <= 10000000
+        && data.defensePower is int
+        && data.defensePower >= 0
+        && data.defensePower <= 10000000
+        && data.strikePower is int
+        && data.strikePower >= 0
+        && data.strikePower <= 10000000
+        && data.totalKills is int
+        && data.totalKills >= 0
+        && data.totalKills <= 100000000
+        && data.totalBossesDefeated is int
+        && data.totalBossesDefeated >= 0
+        && data.totalBossesDefeated <= 10000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /players/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isSignedIn() && existing().uid == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPlayerProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPlayerProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'callsign',
+          'avatarId',
+          'playerId',
+          'highestCompletedStage',
+          'competitiveScore',
+          'overallPower',
+          'attackPower',
+          'defensePower',
+          'strikePower',
+          'saveData',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /leaderboards/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || (resource != null && existing().isPublic == true));
+      allow list: if existing().competitiveScore >= 0;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().isPublic == existing().isPublic
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'callsign',
+          'avatarId',
+          'competitiveScore',
+          'highestCompletedStage',
+          'overallPower',
+          'attackPower',
+          'defensePower',
+          'strikePower',
+          'totalKills',
+          'totalBossesDefeated',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+  }
+}

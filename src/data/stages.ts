@@ -1,12 +1,12 @@
 import { BiomeType, StageConfig, WeatherType } from '../types/game';
 
 const STAGE_BIOME_CYCLE: Array<{ biome: BiomeType; weather: WeatherType; title: string; bossId: string; bossName: string }> = [
-  { biome: 'forest', weather: 'rain', title: 'Operation Pine Watch', bossId: 'boss_juggernaut', bossName: 'Iron Juggernaut MK-IV' },
-  { biome: 'city', weather: 'fog', title: 'Operation Shattered Avenue', bossId: 'boss_phantom', bossName: 'Commander Spectre-9' },
-  { biome: 'base', weather: 'night', title: 'Operation Blackout Garrison', bossId: 'boss_juggernaut', bossName: 'Iron Juggernaut MK-IV' },
-  { biome: 'industrial', weather: 'storm', title: 'Operation Iron Foundry', bossId: 'boss_dreadnought', bossName: 'Siege Dreadnought Alpha' },
-  { biome: 'desert', weather: 'sandstorm', title: 'Operation Red Dune', bossId: 'boss_phantom', bossName: 'Commander Spectre-9' },
-  { biome: 'restricted', weather: 'snow', title: 'Operation Omega Perimeter', bossId: 'boss_dreadnought', bossName: 'Siege Dreadnought Alpha' },
+  { biome: 'forest', weather: 'rain', title: 'Sector Bio-Canopy', bossId: 'boss_juggernaut', bossName: 'Goliath Mutant Titan' },
+  { biome: 'city', weather: 'fog', title: 'Sector Neon Ruins', bossId: 'boss_phantom', bossName: 'Nebula Phantom Overlord' },
+  { biome: 'base', weather: 'night', title: 'Sector Star Outpost', bossId: 'boss_juggernaut', bossName: 'Goliath Mutant Titan' },
+  { biome: 'industrial', weather: 'storm', title: 'Sector Plasma Reactor', bossId: 'boss_dreadnought', bossName: 'Dreadclaw Cyborg Overmind' },
+  { biome: 'desert', weather: 'sandstorm', title: 'Sector Crimson Crater', bossId: 'boss_phantom', bossName: 'Nebula Phantom Overlord' },
+  { biome: 'restricted', weather: 'snow', title: 'Sector Omega Core', bossId: 'boss_dreadnought', bossName: 'Dreadclaw Cyborg Overmind' },
 ];
 
 export function getStageConfig(stageNumber: number): StageConfig {

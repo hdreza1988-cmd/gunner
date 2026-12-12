@@ -1,11 +1,16 @@
 import Phaser from 'phaser';
 import { ENEMIES_CATALOG } from '../../data/enemies';
 import { BiomeType, SaveData } from '../../types/game';
+import {
+  ensureHeldWeaponTextures,
+  ensureUpgradedEnemySheets,
+  ensureUpgradedHeroSheet,
+} from './CartoonSprites';
 
 /**
- * Generates high-craft procedural VFX textures (tracers, muzzle flare, sparks,
- * smoke puffs, shockwave rings, brass casings, ground contact shadow, combat drone)
- * and registers safe fallbacks only if PNG sprite/tile/prop assets failed to load.
+ * Generates cartoon sci-fi procedural VFX textures (plasma bolts, energy flare,
+ * toxic/plasma puffs, shockwaves, spent plasma cells, ground contact shadows,
+ * Alien Scout Drone) and registers safe fallbacks if any PNG asset failed to load.
  */
 export function ensureBaseTextures(scene: Phaser.Scene) {
   const texManager = scene?.textures as (Phaser.Textures.TextureManager & { game?: unknown }) | undefined;
@@ -17,11 +22,11 @@ export function ensureBaseTextures(scene: Phaser.Scene) {
     const ctx = c.getContext();
     ctx.save();
     ctx.translate(48, 32);
-    ctx.scale(1, 0.62);
+    ctx.scale(1, 0.72);
     const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 44);
-    g.addColorStop(0, 'rgba(0,0,0,0.62)');
-    g.addColorStop(0.55, 'rgba(0,0,0,0.34)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
+    g.addColorStop(0, 'rgba(6,10,22,0.58)');
+    g.addColorStop(0.55, 'rgba(6,10,22,0.32)');
+    g.addColorStop(1, 'rgba(6,10,22,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(0, 0, 44, 0, Math.PI * 2);
@@ -30,90 +35,99 @@ export function ensureBaseTextures(scene: Phaser.Scene) {
     c.refresh();
   }
 
-  // Player bullet tracer (luminous multi-stop streak)
+  // Player plasma pulse streak (cel-shaded cyan-white beam)
   if (!texManager.exists('tex_bullet_player')) {
-    const c = scene.textures.createCanvas('tex_bullet_player', 30, 12)!;
+    const c = scene.textures.createCanvas('tex_bullet_player', 34, 14)!;
     const ctx = c.getContext();
-    const glow = ctx.createLinearGradient(0, 6, 30, 6);
-    glow.addColorStop(0, 'rgba(245,158,11,0)');
-    glow.addColorStop(0.45, 'rgba(251,191,36,0.55)');
-    glow.addColorStop(0.85, '#fde68a');
+    const glow = ctx.createLinearGradient(0, 7, 34, 7);
+    glow.addColorStop(0, 'rgba(6,182,212,0)');
+    glow.addColorStop(0.4, 'rgba(34,211,238,0.65)');
+    glow.addColorStop(0.85, '#a5f3fc');
     glow.addColorStop(1, '#ffffff');
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.roundRect(0, 2, 29, 8, 4);
+    ctx.roundRect(1, 2, 32, 10, 5);
     ctx.fill();
 
-    const core = ctx.createLinearGradient(8, 6, 30, 6);
+    ctx.strokeStyle = '#083344';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    const core = ctx.createLinearGradient(10, 7, 33, 7);
     core.addColorStop(0, 'rgba(255,255,255,0)');
-    core.addColorStop(0.6, '#fef3c7');
+    core.addColorStop(0.55, '#cffafe');
     core.addColorStop(1, '#ffffff');
     ctx.fillStyle = core;
     ctx.beginPath();
-    ctx.roundRect(8, 4.2, 21, 3.6, 1.8);
+    ctx.roundRect(10, 4.5, 22, 5, 2.5);
     ctx.fill();
     c.refresh();
   }
 
-  // Enemy plasma / tracer bolt
+  // Enemy bio-plasma / acid spore bolt
   if (!texManager.exists('tex_bullet_enemy')) {
-    const c = scene.textures.createCanvas('tex_bullet_enemy', 22, 12)!;
+    const c = scene.textures.createCanvas('tex_bullet_enemy', 26, 14)!;
     const ctx = c.getContext();
-    const outer = ctx.createRadialGradient(13, 6, 1, 12, 6, 10);
-    outer.addColorStop(0, '#fecaca');
-    outer.addColorStop(0.45, '#ef4444');
-    outer.addColorStop(1, 'rgba(239,68,68,0)');
+    const outer = ctx.createRadialGradient(15, 7, 1, 14, 7, 11);
+    outer.addColorStop(0, '#ecfccb');
+    outer.addColorStop(0.45, '#84cc16');
+    outer.addColorStop(1, 'rgba(132,204,22,0)');
     ctx.fillStyle = outer;
-    ctx.fillRect(0, 0, 22, 12);
+    ctx.fillRect(0, 0, 26, 14);
 
-    ctx.fillStyle = '#fee2e2';
+    ctx.fillStyle = '#d9f99d';
+    ctx.strokeStyle = '#1a2e05';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.roundRect(9, 4, 10, 4, 2);
+    ctx.roundRect(8, 3.5, 13, 7, 3.5);
     ctx.fill();
+    ctx.stroke();
     c.refresh();
   }
 
-  // Layered tactical muzzle flash star + bloom
+  // Cartoon plasma muzzle star + bloom
   if (!texManager.exists('tex_muzzle')) {
-    const c = scene.textures.createCanvas('tex_muzzle', 48, 36)!;
+    const c = scene.textures.createCanvas('tex_muzzle', 52, 40)!;
     const ctx = c.getContext();
-    const bloom = ctx.createRadialGradient(10, 18, 1, 18, 18, 22);
+    const bloom = ctx.createRadialGradient(12, 20, 2, 20, 20, 24);
     bloom.addColorStop(0, 'rgba(255,255,255,0.95)');
-    bloom.addColorStop(0.35, 'rgba(251,191,36,0.75)');
-    bloom.addColorStop(0.75, 'rgba(249,115,22,0.28)');
-    bloom.addColorStop(1, 'rgba(245,158,11,0)');
+    bloom.addColorStop(0.35, 'rgba(34,211,238,0.85)');
+    bloom.addColorStop(0.75, 'rgba(56,189,248,0.3)');
+    bloom.addColorStop(1, 'rgba(6,182,212,0)');
     ctx.fillStyle = bloom;
-    ctx.fillRect(0, 0, 48, 36);
+    ctx.fillRect(0, 0, 52, 40);
 
-    ctx.fillStyle = '#fef3c7';
+    ctx.fillStyle = '#67e8f9';
+    ctx.strokeStyle = '#083344';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(4, 18);
-    ctx.lineTo(44, 10);
-    ctx.lineTo(24, 18);
-    ctx.lineTo(44, 26);
+    ctx.moveTo(4, 20);
+    ctx.lineTo(48, 10);
+    ctx.lineTo(26, 20);
+    ctx.lineTo(48, 30);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
 
-    // Cross flare
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(8, 18);
-    ctx.lineTo(18, 4);
-    ctx.lineTo(22, 18);
-    ctx.lineTo(18, 32);
+    ctx.moveTo(10, 20);
+    ctx.lineTo(22, 6);
+    ctx.lineTo(26, 20);
+    ctx.lineTo(22, 34);
     ctx.closePath();
     ctx.fill();
     c.refresh();
   }
 
-  // Soft smoke puff texture
+  // Stylized cartoon spore/plasma mist puff
   if (!texManager.exists('tex_smoke_puff')) {
     const c = scene.textures.createCanvas('tex_smoke_puff', 48, 48)!;
     const ctx = c.getContext();
     const g = ctx.createRadialGradient(24, 24, 2, 24, 24, 22);
-    g.addColorStop(0, 'rgba(226,232,240,0.65)');
-    g.addColorStop(0.5, 'rgba(100,116,139,0.35)');
-    g.addColorStop(1, 'rgba(30,41,59,0)');
+    g.addColorStop(0, 'rgba(165,243,252,0.72)');
+    g.addColorStop(0.55, 'rgba(56,189,248,0.34)');
+    g.addColorStop(1, 'rgba(14,116,144,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(24, 24, 22, 0, Math.PI * 2);
@@ -121,28 +135,30 @@ export function ensureBaseTextures(scene: Phaser.Scene) {
     c.refresh();
   }
 
-  // Glowing spark streak
+  // Energy spark streak
   if (!texManager.exists('tex_spark')) {
-    const c = scene.textures.createCanvas('tex_spark', 20, 8)!;
+    const c = scene.textures.createCanvas('tex_spark', 22, 8)!;
     const ctx = c.getContext();
-    const g = ctx.createLinearGradient(0, 4, 20, 4);
+    const g = ctx.createLinearGradient(0, 4, 22, 4);
     g.addColorStop(0, 'rgba(255,255,255,0)');
-    g.addColorStop(0.5, '#fde68a');
+    g.addColorStop(0.5, '#67e8f9');
     g.addColorStop(1, '#ffffff');
     ctx.fillStyle = g;
-    ctx.fillRect(0, 2.5, 20, 3);
+    ctx.beginPath();
+    ctx.roundRect(0, 2, 22, 4, 2);
+    ctx.fill();
     c.refresh();
   }
 
-  // Shockwave blast ring
+  // Sci-Fi shockwave blast ring
   if (!texManager.exists('tex_shockwave_ring')) {
     const c = scene.textures.createCanvas('tex_shockwave_ring', 128, 128)!;
     const ctx = c.getContext();
     const g = ctx.createRadialGradient(64, 64, 34, 64, 64, 60);
-    g.addColorStop(0, 'rgba(251,191,36,0)');
-    g.addColorStop(0.65, 'rgba(251,191,36,0.55)');
-    g.addColorStop(0.85, 'rgba(255,255,255,0.85)');
-    g.addColorStop(1, 'rgba(249,115,22,0)');
+    g.addColorStop(0, 'rgba(34,211,238,0)');
+    g.addColorStop(0.65, 'rgba(34,211,238,0.62)');
+    g.addColorStop(0.85, 'rgba(255,255,255,0.92)');
+    g.addColorStop(1, 'rgba(168,85,247,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(64, 64, 60, 0, Math.PI * 2);
@@ -150,61 +166,51 @@ export function ensureBaseTextures(scene: Phaser.Scene) {
     c.refresh();
   }
 
-  // Brass shell casing
+  // Spent glowing plasma battery capsule
   if (!texManager.exists('tex_casing')) {
-    const c = scene.textures.createCanvas('tex_casing', 10, 5)!;
+    const c = scene.textures.createCanvas('tex_casing', 12, 6)!;
     const ctx = c.getContext();
-    ctx.fillStyle = '#b45309';
-    ctx.fillRect(0, 0, 10, 5);
-    ctx.fillStyle = '#fbbf24';
-    ctx.fillRect(1, 1, 7, 2.5);
-    ctx.fillStyle = '#fef3c7';
-    ctx.fillRect(2, 1, 4, 1);
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.roundRect(0, 0, 12, 6, 2);
+    ctx.fill();
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(2, 1.5, 8, 3);
+    ctx.fillStyle = '#cffafe';
+    ctx.fillRect(3, 1.5, 4, 1.5);
     c.refresh();
   }
 
-  // MQ-4 Tactical Combat Drone (high-detail metallic quad-rotor)
+  // Xeno-Scout Hover Drone (strict 90° top-down cartoon sci-fi saucer pod)
   if (!texManager.exists('tex_drone')) {
-    const c = scene.textures.createCanvas('tex_drone', 44, 44)!;
+    const c = scene.textures.createCanvas('tex_drone', 48, 48)!;
     const ctx = c.getContext();
-    // Rotor blur discs
-    const rotors: Array<[number, number]> = [
-      [10, 10],
-      [34, 10],
-      [10, 34],
-      [34, 34],
-    ];
-    for (const [rx, ry] of rotors) {
-      ctx.fillStyle = 'rgba(56,189,248,0.18)';
-      ctx.beginPath();
-      ctx.arc(rx, ry, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(148,163,184,0.75)';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-    }
-    // Carbon arms
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 3;
+    // Glowing outer thruster halo
+    ctx.fillStyle = 'rgba(34,211,238,0.22)';
     ctx.beginPath();
-    ctx.moveTo(10, 10);
-    ctx.lineTo(34, 34);
-    ctx.moveTo(34, 10);
-    ctx.lineTo(10, 34);
-    ctx.stroke();
-    // Chassis
-    ctx.fillStyle = '#0f172a';
-    ctx.beginPath();
-    ctx.arc(22, 22, 8.5, 0, Math.PI * 2);
+    ctx.arc(24, 24, 21, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#64748b';
+    // Cobalt chassis shell + bold dark outline
+    ctx.fillStyle = '#2563eb';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(24, 24, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Specular cartoon highlight lobe
+    ctx.fillStyle = '#60a5fa';
+    ctx.beginPath();
+    ctx.arc(20, 19, 6, 0, Math.PI * 2);
+    ctx.fill();
+    // Cyan AI core optic
+    ctx.fillStyle = '#67e8f9';
+    ctx.beginPath();
+    ctx.arc(24, 24, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#083344';
     ctx.lineWidth = 1.5;
     ctx.stroke();
-    // Optic core
-    ctx.fillStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.arc(22, 22, 3.5, 0, Math.PI * 2);
-    ctx.fill();
     c.refresh();
   }
 
@@ -215,13 +221,13 @@ export function ensureBaseTextures(scene: Phaser.Scene) {
     if (!texManager.exists(k)) {
       const c = scene.textures.createCanvas(k, 256, 256)!;
       const ctx = c.getContext();
-      ctx.fillStyle = biome === 'desert' ? '#574631' : '#1e2421';
+      ctx.fillStyle = biome === 'desert' ? '#9a5422' : '#182436';
       ctx.fillRect(0, 0, 256, 256);
       c.refresh();
     }
   }
 
-  const fallbackObs = ['tree', 'ruin_wall', 'barrier', 'warehouse', 'tank', 'rock', 'crate'];
+  const fallbackObs = ['tree', 'ruin_wall', 'barrier', 'warehouse', 'tank', 'rock', 'crate', 'building_solid'];
   for (const kind of fallbackObs) {
     const k = `tex_obs_${kind}`;
     if (!texManager.exists(k)) {
@@ -233,24 +239,42 @@ export function ensureBaseTextures(scene: Phaser.Scene) {
     }
   }
 
-  for (const k of ['tex_ruin_locked', 'tex_ruin_opened', 'tex_evt_supply_drop', 'tex_evt_ambush', 'tex_evt_survivor_rescue', 'tex_evt_equipment_warehouse']) {
+  const singleFallbacks = [
+    'tex_ruin_locked',
+    'tex_ruin_opened',
+    'tex_evt_supply_drop',
+    'tex_evt_ambush',
+    'tex_evt_survivor_rescue',
+    'tex_evt_equipment_warehouse',
+    'tex_building_closed',
+    'tex_building_half',
+    'tex_building_open',
+    'tex_interior_floor',
+    'tex_interior_wall',
+    'tex_interior_console',
+    'tex_interior_chest',
+    'tex_interior_chest_opened',
+    'tex_interior_cryopod',
+    'tex_interior_exit_pad',
+  ];
+  for (const k of singleFallbacks) {
     if (!texManager.exists(k)) {
       const c = scene.textures.createCanvas(k, 80, 80)!;
       const ctx = c.getContext();
-      ctx.fillStyle = '#475569';
-      ctx.beginPath();
-      ctx.arc(40, 40, 28, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(4, 4, 72, 72);
       c.refresh();
     }
   }
 
-  // Fallback check for enemy sprites
+  ensureHeldWeaponTextures(scene);
+  ensureUpgradedEnemySheets(scene);
+
   Object.values(ENEMIES_CATALOG).forEach((cfg) => {
     const k = `sheet_enemy_${cfg.id}`;
     if (!texManager.exists(k)) {
       const fSize = cfg.isBoss ? 192 : 128;
-      const c = scene.textures.createCanvas(k, fSize * 4, fSize)!;
+      const c = scene.textures.createCanvas(k, fSize * 6, fSize * 4)!;
       const ctx = c.getContext();
       ctx.fillStyle = '#475569';
       ctx.beginPath();
@@ -262,27 +286,12 @@ export function ensureBaseTextures(scene: Phaser.Scene) {
 }
 
 /**
- * Ensures the player spritesheet texture key is available and computes subtle tint
- * accent if desired without destroying preloaded illustrated spritesheets.
+ * Resolves the active alien hero spritesheet texture key.
  */
-export function bakePlayerTexture(scene: Phaser.Scene, _save: SaveData): string {
+export function bakePlayerTexture(scene: Phaser.Scene, save: SaveData): string {
   const texManager = scene?.textures as (Phaser.Textures.TextureManager & { game?: unknown }) | undefined;
   if (!texManager || !texManager.game) {
     return 'sheet_player';
   }
-  if (texManager.exists('sheet_player')) {
-    return 'sheet_player';
-  }
-  // Emergency fallback single-frame canvas if PNG wasn't loaded
-  const fallbackKey = 'tex_player_fallback';
-  if (!texManager.exists(fallbackKey)) {
-    const c = scene.textures.createCanvas(fallbackKey, 128, 128)!;
-    const ctx = c.getContext();
-    ctx.fillStyle = '#3f4d3b';
-    ctx.beginPath();
-    ctx.arc(64, 64, 24, 0, Math.PI * 2);
-    ctx.fill();
-    c.refresh();
-  }
-  return fallbackKey;
+  return ensureUpgradedHeroSheet(scene, save);
 }

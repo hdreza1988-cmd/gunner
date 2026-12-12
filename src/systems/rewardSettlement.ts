@@ -18,6 +18,8 @@ export interface ImmediateLootPayload {
   ruinKeyUsed?: KeyType;
   ruinDiscoveredId?: string;
   eventCompletedId?: string;
+  buildingContainerId?: string;
+  buildingClearedId?: string;
   kills?: number;
   elites?: number;
   bosses?: number;
@@ -62,6 +64,9 @@ export function applyImmediateLoot(prev: SaveData, payload: ImmediateLootPayload
   if (payload.eventCompletedId && prev.completedWorldEvents.includes(payload.eventCompletedId)) {
     return prev;
   }
+  if (payload.buildingContainerId && prev.lootedBuildingContainers.includes(payload.buildingContainerId)) {
+    return prev;
+  }
 
   const nextKeys = { ...prev.keys };
   let nextPity = prev.keyPityCounter;
@@ -101,6 +106,14 @@ export function applyImmediateLoot(prev: SaveData, payload: ImmediateLootPayload
       payload.eventCompletedId && !prev.completedWorldEvents.includes(payload.eventCompletedId)
         ? [...prev.completedWorldEvents, payload.eventCompletedId]
         : prev.completedWorldEvents,
+    lootedBuildingContainers:
+      payload.buildingContainerId && !prev.lootedBuildingContainers.includes(payload.buildingContainerId)
+        ? [...prev.lootedBuildingContainers, payload.buildingContainerId]
+        : prev.lootedBuildingContainers,
+    clearedBuildings:
+      payload.buildingClearedId && !prev.clearedBuildings.includes(payload.buildingClearedId)
+        ? [...prev.clearedBuildings, payload.buildingClearedId]
+        : prev.clearedBuildings,
     records: {
       ...prev.records,
       totalKills: prev.records.totalKills + (payload.kills ?? 0),

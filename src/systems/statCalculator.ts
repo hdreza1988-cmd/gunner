@@ -169,6 +169,19 @@ export function computePlayerStats(
   const critChance = Number(Math.min(0.8, wep.critChance + (mods.critChanceBonus ?? 0)).toFixed(3));
   const detectionRange = Math.round(520 + (mods.detectionRangeBonus ?? 0));
 
+  const attackPower = Math.round(
+    attackDamage * fireRate * 1.45 + wep.cfg.effectiveRange * 0.1 + magazineCapacity * 2
+  );
+  const defensePower = Math.round(maxHealth * 1.15 + armor * 6.5 + damageReduction * 260);
+  const strikePower = Math.round(
+    attackDamage *
+      (1 + critChance * 1.8) *
+      (wep.cfg.pellets ? 1 + (wep.cfg.pellets - 1) * 0.25 : 1) *
+      (1 + (wep.cfg.piercing ?? 0) * 0.18) *
+      (accuracy + 0.35) *
+      3.2
+  );
+
   const totalPower = Math.round(wep.weaponPower + equipmentPower + maxHealth * 0.45 + armor * 2 + attackDamage * 1.6);
 
   return {
@@ -186,6 +199,9 @@ export function computePlayerStats(
     detectionRange,
     weaponPower: wep.weaponPower,
     equipmentPower,
+    attackPower,
+    defensePower,
+    strikePower,
     totalPower,
     activeSets,
   };

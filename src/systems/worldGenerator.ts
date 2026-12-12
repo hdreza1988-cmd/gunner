@@ -1,4 +1,4 @@
-import { BiomeType, KeyType, RuinData, WorldEventData } from '../types/game';
+import { BiomeType, BuildingData, BuildingType, KeyType, RuinData, WorldEventData } from '../types/game';
 
 export const CHUNK_SIZE = 768;
 
@@ -8,7 +8,7 @@ export interface ObstacleRect {
   y: number;
   w: number;
   h: number;
-  kind: 'tree' | 'ruin_wall' | 'barrier' | 'warehouse' | 'tank' | 'rock' | 'crate';
+  kind: 'tree' | 'ruin_wall' | 'barrier' | 'warehouse' | 'tank' | 'rock' | 'crate' | 'building_solid';
   blocksBullets: boolean;
   tint: number;
 }
@@ -21,6 +21,7 @@ export interface GeneratedChunk {
   obstacles: ObstacleRect[];
   ruin: RuinData | null;
   event: WorldEventData | null;
+  building: BuildingData | null;
   ambientProps: Array<{ x: number; y: number; kind: 'patch' | 'crater' | 'track'; angle: number; scale: number }>;
 }
 
@@ -79,7 +80,8 @@ export function generateChunk(
   primaryStageBiome: BiomeType,
   openedRuinsSet: Set<string>,
   discoveredRuinsSet: Set<string>,
-  completedEventsSet: Set<string> = new Set()
+  completedEventsSet: Set<string> = new Set(),
+  clearedBuildingsSet: Set<string> = new Set()
 ): GeneratedChunk {
   const key = `${cx},${cy}`;
   const rng = createRng(hashCoords(seed, cx, cy, 1));
@@ -161,7 +163,7 @@ export function generateChunk(
   // Deterministic Hidden Ruin (~14% of non-origin chunks, or guaranteed in chunk (1,0) / (-1,1) for nearby exploration)
   let ruin: RuinData | null = null;
   const guaranteedEarlyRuin = (cx === 1 && cy === 0) || (cx === -1 && cy === 1);
-  if (!isOriginChunk && (guaranteedEarlyRuin || rng() < 0.16)) {
+  if (!isOriginChunk && !(cx === 0 && cy === -1) && (guaranteedEarlyRuin || rng() < 0.16)) {
     const ruinTypes: KeyType[] =
       biome === 'restricted'
         ? ['classified', 'vault']
@@ -195,9 +197,9 @@ export function generateChunk(
     };
   }
 
-  // Optional Dynamic World Event (~18% of non-origin chunks without a ruin)
+  // Optional Dynamic World Event (~22% of non-origin chunks without a ruin or guaranteed building)
   let event: WorldEventData | null = null;
-  if (!isOriginChunk && !ruin && rng() < 0.22) {
+  if (!isOriginChunk && !ruin && !(cx === 0 && cy === -1) && rng() < 0.22) {
     const types: WorldEventData['type'][] = ['supply_drop', 'ambush', 'survivor_rescue', 'equipment_warehouse'];
     const type = types[Math.floor(rng() * types.length)];
     const ex = worldX + CHUNK_SIZE * (0.3 + rng() * 0.4);
@@ -224,6 +226,57 @@ export function generateChunk(
         };
   }
 
+  // Enterable Sci-Fi Building (guaranteed nearby in chunk (0,-1) & ~22% of empty non-origin chunks)
+  let building: BuildingData | null = null;
+  const guaranteedEarlyBuilding = cx === 0 && cy === -1;
+  if (!isOriginChunk && !ruin && !event && (guaranteedEarlyBuilding || rng() < 0.22)) {
+    const bTypes: BuildingType[] =
+      biome === 'restricted' || biome === 'industrial'
+        ? ['cryo_bunker', 'research_pod']
+        : ['research_pod', 'colony_lab', 'cryo_bunker'];
+    const buildingType = bTypes[Math.floor(rng() * bTypes.length)];
+    const bx = Math.round(worldX + CHUNK_SIZE * 0.5);
+    const by = Math.round(worldY + CHUNK_SIZE * 0.44);
+    const doorX = bx;
+    const doorY = by + 74;
+    const buildingId = `bldg_${seed}_${cx}_${cy}`;
+
+    // Clear nearby obstacles around building & south entrance threshold so player never gets trapped
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const o = obstacles[i];
+      if (
+        Math.hypot(o.x - bx, o.y - by) < 170 ||
+        Math.hypot(o.x - doorX, o.y - (doorY + 40)) < 120
+      ) {
+        obstacles.splice(i, 1);
+      }
+    }
+
+    // Add solid roof footprint collision leaving the south entrance doorway completely walkable
+    obstacles.push({
+      id: `obs_${buildingId}_body`,
+      x: bx,
+      y: by - 4,
+      w: 132,
+      h: 112,
+      kind: 'building_solid',
+      blocksBullets: true,
+      tint: 0xffffff,
+    });
+
+    building = {
+      id: buildingId,
+      chunkKey: key,
+      x: bx,
+      y: by,
+      doorX,
+      doorY,
+      buildingType,
+      nameIndex: Math.floor(rng() * 3),
+      cleared: clearedBuildingsSet.has(buildingId),
+    };
+  }
+
   // Ambient ground details
   const ambientProps: GeneratedChunk['ambientProps'] = [];
   for (let i = 0; i < 6; i++) {
@@ -245,6 +298,7 @@ export function generateChunk(
     obstacles,
     ruin,
     event,
+    building,
     ambientProps,
   };
 }

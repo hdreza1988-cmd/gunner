@@ -1,18 +1,34 @@
 import { GameSettings, WeaponCategory } from '../types/game';
 
+const TITLE_CHORDS: number[][] = [
+  [196.0, 246.94, 293.66, 369.99], // Gmaj7 warm pad
+  [164.81, 246.94, 293.66, 392.0], // Em7
+  [174.61, 220.0, 261.63, 329.63], // Fmaj7 gentle shift
+  [146.83, 220.0, 261.63, 329.63], // Dm9
+];
+
 class TacticalAudioSystem {
   private ctx: AudioContext | null = null;
   private settings: GameSettings | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
+  private musicActive = false;
+  private musicMasterGain: GainNode | null = null;
+  private musicTimer: number | null = null;
+  private musicStep = 0;
+  private unlockBound = false;
+
   public updateSettings(settings: GameSettings) {
     this.settings = settings;
+    this.syncMusicGain();
   }
 
-  private ensureContext(): AudioContext | null {
-    if (this.settings?.muted) return null;
+  private ensureContext(allowWhenMuted = false): AudioContext | null {
+    if (!allowWhenMuted && this.settings?.muted) return null;
+    if (typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
     }
@@ -37,6 +53,126 @@ class TacticalAudioSystem {
     if (channel === 'environment') return this.settings.environmentVolume;
     if (channel === 'music') return this.settings.musicVolume;
     return this.settings.uiVolume;
+  }
+
+  private syncMusicGain() {
+    if (!this.ctx || !this.musicMasterGain) return;
+    const now = this.ctx.currentTime;
+    const target = this.musicActive ? this.vol('music') * 0.14 : 0;
+    this.musicMasterGain.gain.cancelScheduledValues(now);
+    this.musicMasterGain.gain.setTargetAtTime(target, now, 0.22);
+  }
+
+  private handleUserUnlock = () => {
+    if (!this.musicActive) {
+      this.detachUnlockListeners();
+      return;
+    }
+    const ctx = this.ensureContext(true);
+    if (ctx && ctx.state === 'suspended') {
+      ctx
+        .resume()
+        .then(() => {
+          this.syncMusicGain();
+        })
+        .catch(() => {});
+    } else {
+      this.syncMusicGain();
+    }
+  };
+
+  private attachUnlockListeners() {
+    if (this.unlockBound || typeof window === 'undefined') return;
+    this.unlockBound = true;
+    window.addEventListener('pointerdown', this.handleUserUnlock, { passive: true });
+    window.addEventListener('keydown', this.handleUserUnlock, { passive: true });
+  }
+
+  private detachUnlockListeners() {
+    if (!this.unlockBound || typeof window === 'undefined') return;
+    this.unlockBound = false;
+    window.removeEventListener('pointerdown', this.handleUserUnlock);
+    window.removeEventListener('keydown', this.handleUserUnlock);
+  }
+
+  private triggerSoftTitleChord() {
+    if (!this.musicActive || !this.ctx || !this.musicMasterGain) return;
+    if (this.ctx.state !== 'running') return;
+    if (this.vol('music') <= 0.01) return;
+
+    const now = this.ctx.currentTime;
+    const chord = TITLE_CHORDS[this.musicStep % TITLE_CHORDS.length];
+    this.musicStep++;
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(460, now);
+    lp.Q.setValueAtTime(0.6, now);
+    lp.connect(this.musicMasterGain);
+
+    // Very soft atmospheric synth pad voices
+    chord.forEach((freq, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+
+      const peak = idx === 0 ? 0.22 : 0.095;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(peak, now + 1.35);
+      g.gain.exponentialRampToValueAtTime(0.0005, now + 4.4);
+
+      osc.connect(g);
+      g.connect(lp);
+      osc.start(now);
+      osc.stop(now + 4.5);
+    });
+
+    // Delicate soft high chime note halfway through the phrase
+    const chimeFreq = chord[2] * 2;
+    const chimeDelay = 1.9;
+    const chimeOsc = this.ctx.createOscillator();
+    const chimeGain = this.ctx.createGain();
+    chimeOsc.type = 'sine';
+    chimeOsc.frequency.setValueAtTime(chimeFreq, now + chimeDelay);
+    chimeGain.gain.setValueAtTime(0.0001, now + chimeDelay);
+    chimeGain.gain.linearRampToValueAtTime(0.075, now + chimeDelay + 0.12);
+    chimeGain.gain.exponentialRampToValueAtTime(0.0004, now + chimeDelay + 2.1);
+    chimeOsc.connect(chimeGain);
+    chimeGain.connect(this.musicMasterGain);
+    chimeOsc.start(now + chimeDelay);
+    chimeOsc.stop(now + chimeDelay + 2.2);
+  }
+
+  public setTitleMusicActive(active: boolean) {
+    if (active === this.musicActive) return;
+    this.musicActive = active;
+
+    if (active) {
+      this.attachUnlockListeners();
+      const ctx = this.ensureContext(true);
+      if (ctx) {
+        if (!this.musicMasterGain) {
+          this.musicMasterGain = ctx.createGain();
+          this.musicMasterGain.gain.setValueAtTime(0, ctx.currentTime);
+          this.musicMasterGain.connect(ctx.destination);
+        }
+        this.syncMusicGain();
+        this.triggerSoftTitleChord();
+        if (this.musicTimer) window.clearInterval(this.musicTimer);
+        this.musicTimer = window.setInterval(() => {
+          this.triggerSoftTitleChord();
+        }, 4200);
+      }
+    } else {
+      this.detachUnlockListeners();
+      if (this.musicTimer) {
+        window.clearInterval(this.musicTimer);
+        this.musicTimer = null;
+      }
+      this.syncMusicGain();
+    }
   }
 
   public playGunshot(category: WeaponCategory) {

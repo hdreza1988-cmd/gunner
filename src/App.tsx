@@ -1,3 +1,4 @@
+import { User, onAuthStateChanged } from 'firebase/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArmoryModal } from './components/ArmoryModal';
 import { CombatHUD } from './components/CombatHUD';
@@ -5,19 +6,29 @@ import { MobileControls } from './components/MobileControls';
 import { MissionsModal } from './components/MissionsModal';
 import { OnlineModal } from './components/OnlineModal';
 import { PortraitFallback } from './components/PortraitFallback';
+import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { StageResultsModal } from './components/StageResultsModal';
 import { StoreModal } from './components/StoreModal';
 import { TempUpgradeModal } from './components/TempUpgradeModal';
-import { TitleScreen } from './components/TitleScreen';
+import { TitleArmoryActions, TitleScreen, TitleSettingsActions, TitleStoreActions } from './components/TitleScreen';
 import { ABILITIES_CATALOG, CHARACTER_UPGRADE_CONFIG, TEMP_UPGRADE_POOL, getCharacterUpgradeCost } from './data/abilities';
 import { EQUIPMENT_TEMPLATES, RARITY_ORDER, instantiateEquipment, previewFusionResult } from './data/equipment';
 import { StorePackage } from './data/packages';
 import { WEAPONS_CATALOG, WEAPON_UPGRADE_LABELS, createInitialOwnedWeapon, getWeaponUpgradeCost } from './data/weapons';
+import { auth } from './firebase';
 import { GameBridge, PhaserGameScene } from './game/PhaserGameScene';
 import { PhaserHost } from './game/PhaserHost';
 import { applyDocumentLocale, detectDeviceLanguage, getTranslations } from './i18n';
 import { audioSystem } from './systems/audioSystem';
+import {
+  loadOrInitializeCloudProfile,
+  sanitizeAvatarId,
+  sanitizeCallsign,
+  signInWithGoogleAccount,
+  signOutAccount,
+  syncPlayerAndLeaderboard,
+} from './systems/cloudSync';
 import { loadSaveData, persistSaveData, resetSaveData } from './systems/persistence';
 import { applyImmediateLoot, incrementSaveMissions, settleStageCompletion } from './systems/rewardSettlement';
 import {
@@ -28,7 +39,6 @@ import {
   GameSettings,
   HudSnapshot,
   KeyType,
-  LanguageCode,
   MissionMetric,
   Rarity,
   SaveData,
@@ -48,6 +58,31 @@ function rollRarity(weights: Array<{ rarity: Rarity; weight: number }>): Rarity 
   return weights[0].rarity;
 }
 
+function buildSyncFingerprint(s: SaveData): string {
+  return JSON.stringify({
+    callsign: s.callsign,
+    avatarId: s.avatarId,
+    currentStage: s.currentStage,
+    highestCompletedStage: s.highestCompletedStage,
+    coins: s.coins,
+    gems: s.gems,
+    competitiveScore: s.competitiveScore,
+    craftingMaterials: s.craftingMaterials,
+    equippedWeaponId: s.equippedWeaponId,
+    equippedSlots: s.equippedSlots,
+    invLen: s.inventory.length,
+    ownedWeapons: s.ownedWeapons,
+    characterUpgrades: s.characterUpgrades,
+    abilities: s.abilities,
+    equippedAbilities: s.equippedAbilities,
+    openedRuins: s.openedRuins.length,
+    completedWorldEvents: s.completedWorldEvents.length,
+    clearedBuildings: s.clearedBuildings.length,
+    records: s.records,
+    settings: s.settings,
+  });
+}
+
 export default function App() {
   const [save, setSave] = useState<SaveData | null>(null);
   const saveRef = useRef<SaveData | null>(null);
@@ -55,7 +90,15 @@ export default function App() {
 
   const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
   const [selectedStage, setSelectedStage] = useState(1);
-  const [activePanel, setActivePanel] = useState<'armory' | 'store' | 'missions' | 'online' | 'settings' | null>(null);
+  const [activePanel, setActivePanel] = useState<'profile' | 'armory' | 'store' | 'missions' | 'online' | 'settings' | null>(null);
+
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const authUidRef = useRef<string | null>(null);
+  const syncTimerRef = useRef<number | null>(null);
+  const lastSyncedFingerprintRef = useRef<string>('');
 
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: 'info' | 'loot' | 'warning' } | null>(null);
@@ -65,15 +108,65 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+    let unsubscribe: (() => void) | null = null;
     const initialLang = detectDeviceLanguage();
     applyDocumentLocale(initialLang);
-    loadSaveData().then((loaded) => {
-      saveRef.current = loaded;
-      setSave(loaded);
-      setSelectedStage(loaded.currentStage);
-      audioSystem.updateSettings(loaded.settings);
-      applyDocumentLocale(loaded.settings.language);
-    });
+
+    (async () => {
+      const guestLoaded = await loadSaveData(null);
+      if (cancelled) return;
+      saveRef.current = guestLoaded;
+      setSave(guestLoaded);
+      setSelectedStage(guestLoaded.currentStage);
+      audioSystem.updateSettings(guestLoaded.settings);
+      applyDocumentLocale(guestLoaded.settings.language);
+
+      let prevUid: string | null = null;
+      unsubscribe = onAuthStateChanged(auth, async (user) => {
+        if (cancelled) return;
+        setAuthUser(user);
+        const nextUid = user?.uid ?? null;
+        authUidRef.current = nextUid;
+
+        if (user) {
+          setCloudSyncing(true);
+          setCloudError(null);
+          try {
+            const loaded = await loadOrInitializeCloudProfile(user, prevUid === null ? saveRef.current : null);
+            if (cancelled) return;
+            saveRef.current = loaded;
+            setSave(loaded);
+            setSelectedStage(loaded.currentStage);
+            audioSystem.updateSettings(loaded.settings);
+            applyDocumentLocale(loaded.settings.language);
+            lastSyncedFingerprintRef.current = buildSyncFingerprint(loaded);
+          } catch (err) {
+            if (!cancelled) {
+              setCloudError(err instanceof Error ? err.message : String(err));
+            }
+          } finally {
+            if (!cancelled) setCloudSyncing(false);
+          }
+        } else if (prevUid !== null) {
+          const guestSave = await loadSaveData(null);
+          if (cancelled) return;
+          saveRef.current = guestSave;
+          setSave(guestSave);
+          setSelectedStage(guestSave.currentStage);
+          audioSystem.updateSettings(guestSave.settings);
+          applyDocumentLocale(guestSave.settings.language);
+          lastSyncedFingerprintRef.current = '';
+        }
+        prevUid = nextUid;
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+      if (unsubscribe) unsubscribe();
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -82,13 +175,56 @@ export default function App() {
     }
   }, [save?.settings.language]);
 
+  const hasSave = Boolean(save);
+  useEffect(() => {
+    audioSystem.setTitleMusicActive(hasSave && screen === 'TITLE_MENU');
+    return () => audioSystem.setTitleMusicActive(false);
+  }, [hasSave, screen]);
+
+  const flushCloudSync = useCallback(async (nextSave: SaveData) => {
+    const activeUser = auth.currentUser;
+    if (!activeUser) return;
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    lastSyncedFingerprintRef.current = buildSyncFingerprint(nextSave);
+    setCloudSyncing(true);
+    setCloudError(null);
+    try {
+      await syncPlayerAndLeaderboard(activeUser, nextSave);
+    } catch (err) {
+      setCloudError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCloudSyncing(false);
+    }
+  }, []);
+
   const commitSave = useCallback((updater: (prev: SaveData) => SaveData) => {
     setSave((prev) => {
       if (!prev) return prev;
       const next = updater(prev);
       saveRef.current = next;
       audioSystem.updateSettings(next.settings);
-      persistSaveData(next).catch(() => {});
+      persistSaveData(next, authUidRef.current).catch(() => {});
+
+      if (authUidRef.current && auth.currentUser) {
+        const fp = buildSyncFingerprint(next);
+        if (fp !== lastSyncedFingerprintRef.current) {
+          if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = window.setTimeout(() => {
+            const activeUser = auth.currentUser;
+            const latest = saveRef.current;
+            if (!activeUser || !latest) return;
+            lastSyncedFingerprintRef.current = buildSyncFingerprint(latest);
+            setCloudSyncing(true);
+            syncPlayerAndLeaderboard(activeUser, latest)
+              .then(() => setCloudError(null))
+              .catch((err) => setCloudError(err instanceof Error ? err.message : String(err)))
+              .finally(() => setCloudSyncing(false));
+          }, 1600);
+        }
+      }
       return next;
     });
   }, []);
@@ -142,7 +278,14 @@ export default function App() {
     onStageFinished: (result) => {
       setStageResult(result);
       setScreen('STAGE_RESULTS');
-      commitSave((prev) => settleStageCompletion(prev, result));
+      if (saveRef.current) {
+        const settled = settleStageCompletion(saveRef.current, result);
+        saveRef.current = settled;
+        commitSave(() => settled);
+        flushCloudSync(settled).catch(() => {});
+      } else {
+        commitSave((prev) => settleStageCompletion(prev, result));
+      }
     },
     onCollectLoot: (payload) => {
       commitSave((prev) => applyImmediateLoot(prev, payload));
@@ -173,22 +316,297 @@ export default function App() {
     const initLang = detectDeviceLanguage();
     const initT = getTranslations(initLang);
     return (
-      <div dir={initT.meta.dir} className="w-full h-full bg-[#0B0E11] flex items-center justify-center text-stone-300 text-sm">
+      <div dir={initT.meta.dir} className="w-full h-full bg-[#091326] flex items-center justify-center text-cyan-200 text-sm">
         <PortraitFallback language={initLang} />
         {initT.common.initializing}
       </div>
     );
   }
 
+  const armoryActions: TitleArmoryActions = {
+    onEquipItem: (item) => {
+      audioSystem.playUiClick(760);
+      commitSave((prev) => ({
+        ...prev,
+        equippedSlots: { ...prev.equippedSlots, [item.slot]: item.instanceId },
+      }));
+    },
+    onToggleLock: (instanceId) => {
+      audioSystem.playUiClick();
+      commitSave((prev) => ({
+        ...prev,
+        inventory: prev.inventory.map((it) => (it.instanceId === instanceId ? { ...it, locked: !it.locked } : it)),
+      }));
+    },
+    onSalvageItem: (instanceId) => {
+      audioSystem.playUiClick(480);
+      commitSave((prev) => {
+        const target = prev.inventory.find((i) => i.instanceId === instanceId);
+        if (!target || target.locked || Object.values(prev.equippedSlots).includes(instanceId)) return prev;
+        const rarityIdx = RARITY_ORDER.indexOf(target.rarity) + 1;
+        return {
+          ...prev,
+          coins: prev.coins + rarityIdx * 35,
+          craftingMaterials: prev.craftingMaterials + rarityIdx * 3,
+          inventory: prev.inventory.filter((i) => i.instanceId !== instanceId),
+        };
+      });
+    },
+    onFuseItems: (ids) => {
+      commitSave((prev) => {
+        const eqSet = new Set(Object.values(prev.equippedSlots).filter(Boolean));
+        const items = ids.map((id) => prev.inventory.find((x) => x.instanceId === id)).filter((x): x is EquipmentItem => Boolean(x));
+        if (items.length !== 3 || items.some((x) => x.locked || eqSet.has(x.instanceId))) return prev;
+        const forged = previewFusionResult(items);
+        if (!forged) return prev;
+        audioSystem.playLootChime();
+        return {
+          ...prev,
+          inventory: [forged, ...prev.inventory.filter((x) => !ids.includes(x.instanceId))],
+        };
+      });
+    },
+    onEquipWeapon: (weaponId) => {
+      audioSystem.playUiClick(760);
+      commitSave((prev) => ({ ...prev, equippedWeaponId: weaponId }));
+    },
+    onUpgradeWeapon: (weaponId, key: WeaponUpgradeKey) => {
+      commitSave((prev) => {
+        const owned = prev.ownedWeapons[weaponId];
+        if (!owned) return prev;
+        const curLvl = owned.upgrades[key] ?? 0;
+        if (curLvl >= WEAPON_UPGRADE_LABELS[key].maxLevel) return prev;
+        const cost = getWeaponUpgradeCost(key, curLvl);
+        if (prev.coins < cost) return prev;
+        audioSystem.playLootChime();
+        const next = {
+          ...prev,
+          coins: prev.coins - cost,
+          ownedWeapons: {
+            ...prev.ownedWeapons,
+            [weaponId]: {
+              ...owned,
+              level: owned.level + 1,
+              upgrades: { ...owned.upgrades, [key]: curLvl + 1 },
+            },
+          },
+        };
+        return incrementMissions(next, { weapons_upgraded: 1 });
+      });
+    },
+    onUpgradeCharacter: (key: CharacterUpgradeKey) => {
+      commitSave((prev) => {
+        const cur = prev.characterUpgrades[key] ?? 0;
+        if (cur >= CHARACTER_UPGRADE_CONFIG[key].maxLevel) return prev;
+        const cost = getCharacterUpgradeCost(key, cur);
+        if (prev.coins < cost) return prev;
+        audioSystem.playLootChime();
+        const next = {
+          ...prev,
+          coins: prev.coins - cost,
+          characterUpgrades: { ...prev.characterUpgrades, [key]: cur + 1 },
+        };
+        return incrementMissions(next, { weapons_upgraded: 1 });
+      });
+    },
+    onUnlockAbility: (id: AbilityId) => {
+      commitSave((prev) => {
+        const cfg = ABILITIES_CATALOG[id];
+        if (prev.abilities[id].unlocked || prev.coins < cfg.unlockCostCoins) return prev;
+        audioSystem.playLootChime();
+        return {
+          ...prev,
+          coins: prev.coins - cfg.unlockCostCoins,
+          abilities: { ...prev.abilities, [id]: { ...prev.abilities[id], unlocked: true } },
+        };
+      });
+    },
+    onUpgradeAbility: (id: AbilityId) => {
+      commitSave((prev) => {
+        const cur = prev.abilities[id];
+        const cost = 220 * cur.level;
+        if (!cur.unlocked || cur.level >= ABILITIES_CATALOG[id].maxLevel || prev.coins < cost) return prev;
+        audioSystem.playLootChime();
+        return {
+          ...prev,
+          coins: prev.coins - cost,
+          abilities: { ...prev.abilities, [id]: { ...cur, level: cur.level + 1 } },
+        };
+      });
+    },
+    onEquipAbility: (slot, id) => {
+      audioSystem.playUiClick();
+      commitSave((prev) => {
+        const next: [AbilityId, AbilityId] = [...prev.equippedAbilities] as [AbilityId, AbilityId];
+        next[slot] = id;
+        return { ...prev, equippedAbilities: next };
+      });
+    },
+  };
+
+  const storeActions: TitleStoreActions = {
+    onBuyWeapon: (weaponId) => {
+      const cfg = WEAPONS_CATALOG[weaponId];
+      if (!cfg) return;
+      commitSave((prev) => {
+        if (prev.ownedWeapons[weaponId]) return prev;
+        if (cfg.purchaseCostGems) {
+          if (prev.gems < cfg.purchaseCostGems) return prev;
+          audioSystem.playLootChime();
+          return {
+            ...prev,
+            gems: prev.gems - cfg.purchaseCostGems,
+            equippedWeaponId: weaponId,
+            ownedWeapons: { ...prev.ownedWeapons, [weaponId]: createInitialOwnedWeapon(weaponId) },
+          };
+        }
+        if (prev.coins < cfg.purchaseCostCoins) return prev;
+        audioSystem.playLootChime();
+        return {
+          ...prev,
+          coins: prev.coins - cfg.purchaseCostCoins,
+          equippedWeaponId: weaponId,
+          ownedWeapons: { ...prev.ownedWeapons, [weaponId]: createInitialOwnedWeapon(weaponId) },
+        };
+      });
+    },
+    onBuyEquipment: (templateId) => {
+      const tpl = EQUIPMENT_TEMPLATES.find((item) => item.templateId === templateId);
+      if (!tpl) return;
+      commitSave((prev) => {
+        if (prev.coins < tpl.purchaseCostCoins) return prev;
+        const item = instantiateEquipment(tpl.templateId, 'Common', 1);
+        audioSystem.playLootChime();
+        const next = {
+          ...prev,
+          coins: prev.coins - tpl.purchaseCostCoins,
+          inventory: [item, ...prev.inventory],
+        };
+        return incrementMissions(next, { equipment_collected: 1 });
+      });
+    },
+    onBuyPackage: (pkg: StorePackage) => {
+      if (!saveRef.current || saveRef.current.gems < pkg.gemCost) return null;
+      const loc = getTranslations(saveRef.current.settings.language);
+      const created: EquipmentItem[] = [];
+      let summary = `${pkg.materialsBonus} ${loc.common.materials}`;
+
+      if (pkg.rewardType === 'coins' && pkg.coinAmount) {
+        summary = `+${pkg.coinAmount.toLocaleString()} ${loc.common.coins} · +${pkg.materialsBonus} ${loc.common.materials}`;
+        commitSave((prev) => ({
+          ...prev,
+          gems: prev.gems - pkg.gemCost,
+          coins: prev.coins + pkg.coinAmount!,
+          craftingMaterials: prev.craftingMaterials + pkg.materialsBonus,
+        }));
+        audioSystem.playLootChime();
+        return { summary, items: [] };
+      }
+
+      const normalTemplates = EQUIPMENT_TEMPLATES.filter((e) => !e.ruinExclusive);
+      const count = pkg.rewardType === 'equipment_crate' ? 2 : pkg.rewardType === 'set_crate' ? 3 : 1;
+      const setChoices = ['assault', 'recon', 'heavy'] as const;
+      const pickedSet = setChoices[Math.floor(Math.random() * setChoices.length)];
+
+      for (let i = 0; i < count; i++) {
+        const rarity = rollRarity(pkg.rarityWeights);
+        const pool =
+          pkg.rewardType === 'set_crate'
+            ? normalTemplates.filter((e) => e.setId === pickedSet)
+            : pkg.rewardType === 'special_crate'
+              ? EQUIPMENT_TEMPLATES
+              : normalTemplates;
+        const tpl = pool[Math.floor(Math.random() * pool.length)];
+        created.push(instantiateEquipment(tpl.templateId, rarity, Math.max(1, saveRef.current.highestCompletedStage)));
+      }
+
+      let bonusKey: KeyType | null = null;
+      if (pkg.rewardType === 'elite_crate') bonusKey = 'vault';
+      if (pkg.rewardType === 'special_crate') bonusKey = 'classified';
+
+      summary = `${created.length}× · +${pkg.materialsBonus} ${loc.common.materials}${
+        bonusKey ? ` · +1 ${loc.enums.keys[bonusKey]}` : ''
+      }`;
+      commitSave((prev) => {
+        const nextKeys = { ...prev.keys };
+        if (bonusKey) nextKeys[bonusKey] = (nextKeys[bonusKey] ?? 0) + 1;
+        const next = {
+          ...prev,
+          gems: prev.gems - pkg.gemCost,
+          coins: prev.coins + (pkg.rewardType === 'weapon_crate' ? 250 : 0),
+          craftingMaterials: prev.craftingMaterials + pkg.materialsBonus,
+          keys: nextKeys,
+          inventory: [...created, ...prev.inventory],
+        };
+        return incrementMissions(next, { equipment_collected: created.length });
+      });
+      audioSystem.playLootChime();
+      return { summary, items: created };
+    },
+    onBuyKey: (keyType, gemCost) => {
+      commitSave((prev) => {
+        if (prev.gems < gemCost) return prev;
+        audioSystem.playLootChime();
+        return {
+          ...prev,
+          gems: prev.gems - gemCost,
+          keys: { ...prev.keys, [keyType]: (prev.keys[keyType] ?? 0) + 1 },
+        };
+      });
+    },
+  };
+
+  const handleClaimMission = (missionId: string) => {
+    commitSave((prev) => {
+      const m = prev.missions.find((x) => x.id === missionId);
+      if (!m || m.claimed || m.progress < m.target) return prev;
+      audioSystem.playLootChime();
+      return {
+        ...prev,
+        coins: prev.coins + m.rewardCoins,
+        gems: prev.gems + m.rewardGems,
+        competitiveScore: prev.competitiveScore + m.rewardScore,
+        craftingMaterials: prev.craftingMaterials + m.rewardMaterials,
+        missions: prev.missions.map((x) => (x.id === missionId ? { ...x, claimed: true } : x)),
+      };
+    });
+  };
+
+  const settingsActions: TitleSettingsActions = {
+    onUpdateSettings: (nextSettings: GameSettings) => {
+      if (saveRef.current) {
+        saveRef.current = { ...saveRef.current, settings: nextSettings };
+      }
+      commitSave((prev) => ({ ...prev, settings: nextSettings }));
+      if (sceneRef.current?.isSceneActive()) {
+        sceneRef.current.refreshPlayerAppearanceAndStats();
+      }
+    },
+    onResetSave: () => {
+      resetSaveData(authUidRef.current).then((fresh) => {
+        sceneRef.current = null;
+        saveRef.current = fresh;
+        setSave(fresh);
+        setSelectedStage(1);
+        setActivePanel(null);
+        setScreen('TITLE_MENU');
+        if (auth.currentUser) {
+          flushCloudSync(fresh).catch(() => {});
+        }
+      });
+    },
+  };
+
   const t = getTranslations(save.settings.language);
 
   return (
-    <div dir={t.meta.dir} className="relative w-full h-full overflow-hidden bg-[#0B0E11]">
+    <div dir={t.meta.dir} className="relative w-full h-full overflow-hidden bg-[#091326]">
       <PortraitFallback language={save.settings.language} />
 
       {screen === 'TITLE_MENU' && (
         <TitleScreen
           save={save}
+          currentUid={authUser?.uid ?? null}
           selectedStage={selectedStage}
           onSelectStage={setSelectedStage}
           onStartMission={() => handleStartMission(selectedStage)}
@@ -196,13 +614,10 @@ export default function App() {
             audioSystem.playUiClick();
             setActivePanel(panel);
           }}
-          onChangeLanguage={(language: LanguageCode) => {
-            audioSystem.playUiClick();
-            commitSave((prev) => ({
-              ...prev,
-              settings: { ...prev.settings, language },
-            }));
-          }}
+          armoryActions={armoryActions}
+          storeActions={storeActions}
+          onClaimMission={handleClaimMission}
+          settingsActions={settingsActions}
         />
       )}
 
@@ -263,9 +678,9 @@ export default function App() {
 
           {/* Pause Overlay */}
           {screen === 'PAUSED' && !activePanel && (
-            <div className="fixed inset-0 z-30 bg-black/75 flex items-center justify-center p-4 safe-area-overlay">
-              <div className="w-full max-w-sm bg-[#14191F] border border-stone-700 rounded-md p-6 space-y-4">
-                <h2 className="font-display text-2xl font-bold text-stone-100 text-center">{t.pause.title}</h2>
+            <div className="fixed inset-0 z-30 bg-[#050a14]/80 flex items-center justify-center p-4 safe-area-overlay">
+              <div className="w-full max-w-sm bg-[#101d36] border-2 border-cyan-500/50 rounded-xl p-6 space-y-4 shadow-2xl">
+                <h2 className="font-display text-2xl font-bold text-cyan-300 text-center">{t.pause.title}</h2>
                 <div className="space-y-2.5">
                   <button
                     type="button"
@@ -273,21 +688,21 @@ export default function App() {
                       sceneRef.current?.setSimulationPaused(false);
                       setScreen('PLAYING');
                     }}
-                    className="w-full py-2.5 rounded bg-amber-600 hover:bg-amber-500 text-stone-950 font-bold text-sm cursor-pointer"
+                    className="w-full py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-2 border-slate-950 shadow-[0_3px_0_#083344] font-bold text-sm cursor-pointer"
                   >
                     {t.pause.resume}
                   </button>
                   <button
                     type="button"
                     onClick={() => setActivePanel('armory')}
-                    className="w-full py-2.5 rounded bg-stone-800 hover:bg-stone-700 text-stone-100 font-semibold text-sm cursor-pointer"
+                    className="w-full py-2.5 rounded-xl bg-[#091326] hover:bg-[#16284a] border-2 border-cyan-500/35 text-slate-100 font-semibold text-sm cursor-pointer"
                   >
                     {t.pause.armory}
                   </button>
                   <button
                     type="button"
                     onClick={() => setActivePanel('settings')}
-                    className="w-full py-2.5 rounded bg-stone-800 hover:bg-stone-700 text-stone-100 font-semibold text-sm cursor-pointer"
+                    className="w-full py-2.5 rounded-xl bg-[#091326] hover:bg-[#16284a] border-2 border-cyan-500/35 text-slate-100 font-semibold text-sm cursor-pointer"
                   >
                     {t.pause.settings}
                   </button>
@@ -298,7 +713,7 @@ export default function App() {
                       setScreen('TITLE_MENU');
                       setHud(null);
                     }}
-                    className="w-full py-2.5 rounded bg-red-950/70 hover:bg-red-900 border border-red-800 text-red-200 font-semibold text-sm cursor-pointer"
+                    className="w-full py-2.5 rounded-xl bg-rose-950/75 hover:bg-rose-900 border-2 border-rose-500/55 text-rose-100 font-semibold text-sm cursor-pointer"
                   >
                     {t.pause.abort}
                   </button>
@@ -338,124 +753,7 @@ export default function App() {
             setActivePanel(null);
             sceneRef.current?.refreshPlayerAppearanceAndStats();
           }}
-          onEquipItem={(item) => {
-            audioSystem.playUiClick(760);
-            commitSave((prev) => ({
-              ...prev,
-              equippedSlots: { ...prev.equippedSlots, [item.slot]: item.instanceId },
-            }));
-          }}
-          onToggleLock={(instanceId) => {
-            audioSystem.playUiClick();
-            commitSave((prev) => ({
-              ...prev,
-              inventory: prev.inventory.map((it) => (it.instanceId === instanceId ? { ...it, locked: !it.locked } : it)),
-            }));
-          }}
-          onSalvageItem={(instanceId) => {
-            audioSystem.playUiClick(480);
-            commitSave((prev) => {
-              const target = prev.inventory.find((i) => i.instanceId === instanceId);
-              if (!target || target.locked || Object.values(prev.equippedSlots).includes(instanceId)) return prev;
-              const rarityIdx = RARITY_ORDER.indexOf(target.rarity) + 1;
-              return {
-                ...prev,
-                coins: prev.coins + rarityIdx * 35,
-                craftingMaterials: prev.craftingMaterials + rarityIdx * 3,
-                inventory: prev.inventory.filter((i) => i.instanceId !== instanceId),
-              };
-            });
-          }}
-          onFuseItems={(ids) => {
-            commitSave((prev) => {
-              const eqSet = new Set(Object.values(prev.equippedSlots).filter(Boolean));
-              const items = ids.map((id) => prev.inventory.find((x) => x.instanceId === id)).filter((x): x is EquipmentItem => Boolean(x));
-              if (items.length !== 3 || items.some((x) => x.locked || eqSet.has(x.instanceId))) return prev;
-              const forged = previewFusionResult(items);
-              if (!forged) return prev;
-              audioSystem.playLootChime();
-              return {
-                ...prev,
-                inventory: [forged, ...prev.inventory.filter((x) => !ids.includes(x.instanceId))],
-              };
-            });
-          }}
-          onEquipWeapon={(weaponId) => {
-            audioSystem.playUiClick(760);
-            commitSave((prev) => ({ ...prev, equippedWeaponId: weaponId }));
-          }}
-          onUpgradeWeapon={(weaponId, key: WeaponUpgradeKey) => {
-            commitSave((prev) => {
-              const owned = prev.ownedWeapons[weaponId];
-              if (!owned) return prev;
-              const curLvl = owned.upgrades[key] ?? 0;
-              if (curLvl >= WEAPON_UPGRADE_LABELS[key].maxLevel) return prev;
-              const cost = getWeaponUpgradeCost(key, curLvl);
-              if (prev.coins < cost) return prev;
-              audioSystem.playLootChime();
-              const next = {
-                ...prev,
-                coins: prev.coins - cost,
-                ownedWeapons: {
-                  ...prev.ownedWeapons,
-                  [weaponId]: {
-                    ...owned,
-                    level: owned.level + 1,
-                    upgrades: { ...owned.upgrades, [key]: curLvl + 1 },
-                  },
-                },
-              };
-              return incrementMissions(next, { weapons_upgraded: 1 });
-            });
-          }}
-          onUpgradeCharacter={(key: CharacterUpgradeKey) => {
-            commitSave((prev) => {
-              const cur = prev.characterUpgrades[key] ?? 0;
-              if (cur >= CHARACTER_UPGRADE_CONFIG[key].maxLevel) return prev;
-              const cost = getCharacterUpgradeCost(key, cur);
-              if (prev.coins < cost) return prev;
-              audioSystem.playLootChime();
-              const next = {
-                ...prev,
-                coins: prev.coins - cost,
-                characterUpgrades: { ...prev.characterUpgrades, [key]: cur + 1 },
-              };
-              return incrementMissions(next, { weapons_upgraded: 1 });
-            });
-          }}
-          onUnlockAbility={(id: AbilityId) => {
-            commitSave((prev) => {
-              const cfg = ABILITIES_CATALOG[id];
-              if (prev.abilities[id].unlocked || prev.coins < cfg.unlockCostCoins) return prev;
-              audioSystem.playLootChime();
-              return {
-                ...prev,
-                coins: prev.coins - cfg.unlockCostCoins,
-                abilities: { ...prev.abilities, [id]: { ...prev.abilities[id], unlocked: true } },
-              };
-            });
-          }}
-          onUpgradeAbility={(id: AbilityId) => {
-            commitSave((prev) => {
-              const cur = prev.abilities[id];
-              const cost = 220 * cur.level;
-              if (!cur.unlocked || cur.level >= ABILITIES_CATALOG[id].maxLevel || prev.coins < cost) return prev;
-              audioSystem.playLootChime();
-              return {
-                ...prev,
-                coins: prev.coins - cost,
-                abilities: { ...prev.abilities, [id]: { ...cur, level: cur.level + 1 } },
-              };
-            });
-          }}
-          onEquipAbility={(slot, id) => {
-            audioSystem.playUiClick();
-            commitSave((prev) => {
-              const next: [AbilityId, AbilityId] = [...prev.equippedAbilities] as [AbilityId, AbilityId];
-              next[slot] = id;
-              return { ...prev, equippedAbilities: next };
-            });
-          }}
+          {...armoryActions}
         />
       )}
 
@@ -463,115 +761,7 @@ export default function App() {
         <StoreModal
           save={save}
           onClose={() => setActivePanel(null)}
-          onBuyWeapon={(weaponId) => {
-            const cfg = WEAPONS_CATALOG[weaponId];
-            if (!cfg) return;
-            commitSave((prev) => {
-              if (prev.ownedWeapons[weaponId]) return prev;
-              if (cfg.purchaseCostGems) {
-                if (prev.gems < cfg.purchaseCostGems) return prev;
-                audioSystem.playLootChime();
-                return {
-                  ...prev,
-                  gems: prev.gems - cfg.purchaseCostGems,
-                  equippedWeaponId: weaponId,
-                  ownedWeapons: { ...prev.ownedWeapons, [weaponId]: createInitialOwnedWeapon(weaponId) },
-                };
-              }
-              if (prev.coins < cfg.purchaseCostCoins) return prev;
-              audioSystem.playLootChime();
-              return {
-                ...prev,
-                coins: prev.coins - cfg.purchaseCostCoins,
-                equippedWeaponId: weaponId,
-                ownedWeapons: { ...prev.ownedWeapons, [weaponId]: createInitialOwnedWeapon(weaponId) },
-              };
-            });
-          }}
-          onBuyEquipment={(templateId) => {
-            const tpl = EQUIPMENT_TEMPLATES.find((t) => t.templateId === templateId);
-            if (!tpl) return;
-            commitSave((prev) => {
-              if (prev.coins < tpl.purchaseCostCoins) return prev;
-              const item = instantiateEquipment(tpl.templateId, 'Common', 1);
-              audioSystem.playLootChime();
-              const next = {
-                ...prev,
-                coins: prev.coins - tpl.purchaseCostCoins,
-                inventory: [item, ...prev.inventory],
-              };
-              return incrementMissions(next, { equipment_collected: 1 });
-            });
-          }}
-          onBuyPackage={(pkg: StorePackage) => {
-            if (!saveRef.current || saveRef.current.gems < pkg.gemCost) return null;
-            const loc = getTranslations(saveRef.current.settings.language);
-            const created: EquipmentItem[] = [];
-            let summary = `${pkg.materialsBonus} ${loc.common.materials}`;
-
-            if (pkg.rewardType === 'coins' && pkg.coinAmount) {
-              summary = `+${pkg.coinAmount.toLocaleString()} ${loc.common.coins} · +${pkg.materialsBonus} ${loc.common.materials}`;
-              commitSave((prev) => ({
-                ...prev,
-                gems: prev.gems - pkg.gemCost,
-                coins: prev.coins + pkg.coinAmount!,
-                craftingMaterials: prev.craftingMaterials + pkg.materialsBonus,
-              }));
-              audioSystem.playLootChime();
-              return { summary, items: [] };
-            }
-
-            const normalTemplates = EQUIPMENT_TEMPLATES.filter((e) => !e.ruinExclusive);
-            const count = pkg.rewardType === 'equipment_crate' ? 2 : pkg.rewardType === 'set_crate' ? 3 : 1;
-            const setChoices = ['assault', 'recon', 'heavy'] as const;
-            const pickedSet = setChoices[Math.floor(Math.random() * setChoices.length)];
-
-            for (let i = 0; i < count; i++) {
-              const rarity = rollRarity(pkg.rarityWeights);
-              const pool =
-                pkg.rewardType === 'set_crate'
-                  ? normalTemplates.filter((e) => e.setId === pickedSet)
-                  : pkg.rewardType === 'special_crate'
-                    ? EQUIPMENT_TEMPLATES
-                    : normalTemplates;
-              const tpl = pool[Math.floor(Math.random() * pool.length)];
-              created.push(instantiateEquipment(tpl.templateId, rarity, Math.max(1, saveRef.current.highestCompletedStage)));
-            }
-
-            let bonusKey: KeyType | null = null;
-            if (pkg.rewardType === 'elite_crate') bonusKey = 'vault';
-            if (pkg.rewardType === 'special_crate') bonusKey = 'classified';
-
-            summary = `${created.length}× · +${pkg.materialsBonus} ${loc.common.materials}${
-              bonusKey ? ` · +1 ${loc.enums.keys[bonusKey]}` : ''
-            }`;
-            commitSave((prev) => {
-              const nextKeys = { ...prev.keys };
-              if (bonusKey) nextKeys[bonusKey] = (nextKeys[bonusKey] ?? 0) + 1;
-              const next = {
-                ...prev,
-                gems: prev.gems - pkg.gemCost,
-                coins: prev.coins + (pkg.rewardType === 'weapon_crate' ? 250 : 0),
-                craftingMaterials: prev.craftingMaterials + pkg.materialsBonus,
-                keys: nextKeys,
-                inventory: [...created, ...prev.inventory],
-              };
-              return incrementMissions(next, { equipment_collected: created.length });
-            });
-            audioSystem.playLootChime();
-            return { summary, items: created };
-          }}
-          onBuyKey={(keyType, gemCost) => {
-            commitSave((prev) => {
-              if (prev.gems < gemCost) return prev;
-              audioSystem.playLootChime();
-              return {
-                ...prev,
-                gems: prev.gems - gemCost,
-                keys: { ...prev.keys, [keyType]: (prev.keys[keyType] ?? 0) + 1 },
-              };
-            });
-          }}
+          {...storeActions}
         />
       )}
 
@@ -579,53 +769,90 @@ export default function App() {
         <MissionsModal
           save={save}
           onClose={() => setActivePanel(null)}
-          onClaimMission={(missionId) => {
-            commitSave((prev) => {
-              const m = prev.missions.find((x) => x.id === missionId);
-              if (!m || m.claimed || m.progress < m.target) return prev;
-              audioSystem.playLootChime();
-              return {
-                ...prev,
-                coins: prev.coins + m.rewardCoins,
-                gems: prev.gems + m.rewardGems,
-                competitiveScore: prev.competitiveScore + m.rewardScore,
-                craftingMaterials: prev.craftingMaterials + m.rewardMaterials,
-                missions: prev.missions.map((x) => (x.id === missionId ? { ...x, claimed: true } : x)),
-              };
-            });
+          onClaimMission={handleClaimMission}
+        />
+      )}
+
+      {activePanel === 'profile' && (
+        <ProfileModal
+          save={save}
+          authUser={authUser}
+          authBusy={authBusy}
+          cloudSyncing={cloudSyncing}
+          cloudError={cloudError}
+          onClose={() => setActivePanel(null)}
+          onSelectAvatar={(avatarId) => {
+            audioSystem.playUiClick(740);
+            const cleanedAvatar = sanitizeAvatarId(avatarId);
+            if (saveRef.current) {
+              const next = { ...saveRef.current, avatarId: cleanedAvatar };
+              saveRef.current = next;
+              commitSave(() => next);
+              flushCloudSync(next).catch(() => {});
+            } else {
+              commitSave((prev) => ({ ...prev, avatarId: cleanedAvatar }));
+            }
+          }}
+          onUpdateCallsign={(callsign) => {
+            audioSystem.playUiClick();
+            const cleaned = sanitizeCallsign(callsign);
+            if (saveRef.current) {
+              const next = { ...saveRef.current, callsign: cleaned };
+              saveRef.current = next;
+              commitSave(() => next);
+              flushCloudSync(next).catch(() => {});
+            } else {
+              commitSave((prev) => ({ ...prev, callsign: cleaned }));
+            }
+          }}
+          onSignInGoogle={async () => {
+            setAuthBusy(true);
+            setCloudError(null);
+            try {
+              await signInWithGoogleAccount();
+            } catch (err) {
+              setCloudError(err instanceof Error ? err.message : String(err));
+            } finally {
+              setAuthBusy(false);
+            }
+          }}
+          onSignOut={async () => {
+            if (syncTimerRef.current) {
+              window.clearTimeout(syncTimerRef.current);
+              syncTimerRef.current = null;
+            }
+            setAuthBusy(true);
+            setCloudError(null);
+            try {
+              await signOutAccount();
+            } catch (err) {
+              setCloudError(err instanceof Error ? err.message : String(err));
+            } finally {
+              setAuthBusy(false);
+            }
+          }}
+          onSyncNow={() => {
+            if (saveRef.current) {
+              flushCloudSync(saveRef.current).catch(() => {});
+            }
           }}
         />
       )}
 
-      {activePanel === 'online' && <OnlineModal save={save} onClose={() => setActivePanel(null)} />}
+      {activePanel === 'online' && (
+        <OnlineModal
+          save={save}
+          currentUid={authUser?.uid ?? null}
+          onClose={() => setActivePanel(null)}
+          onOpenProfile={() => setActivePanel('profile')}
+        />
+      )}
 
       {activePanel === 'settings' && (
         <SettingsModal
           save={save}
           onClose={() => setActivePanel(null)}
-          onUpdateSettings={(nextSettings: GameSettings) => {
-            if (saveRef.current) {
-              saveRef.current = { ...saveRef.current, settings: nextSettings };
-            }
-            commitSave((prev) => ({ ...prev, settings: nextSettings }));
-            if (sceneRef.current?.isSceneActive()) {
-              sceneRef.current.refreshPlayerAppearanceAndStats();
-            }
-          }}
-          onUpdateCallsign={(callsign) => {
-            audioSystem.playUiClick();
-            commitSave((prev) => ({ ...prev, callsign }));
-          }}
-          onResetSave={() => {
-            resetSaveData().then((fresh) => {
-              sceneRef.current = null;
-              saveRef.current = fresh;
-              setSave(fresh);
-              setSelectedStage(1);
-              setActivePanel(null);
-              setScreen('TITLE_MENU');
-            });
-          }}
+          {...settingsActions}
         />
       )}
     </div>

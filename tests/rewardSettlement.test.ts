@@ -175,4 +175,29 @@ test('idempotent guards block duplicate ruin unlock or world event reward settle
     eventCompletedId: 'evt_77',
   });
   assert.deepEqual(evTwice, evOnce);
+
+  const bldgOnce = applyImmediateLoot(evOnce, {
+    coins: 95,
+    gems: 3,
+    materials: 5,
+    score: 120,
+    buildingContainerId: 'bldg_42_0_-1_node_0',
+    buildingClearedId: 'bldg_42_0_-1',
+  });
+  assert.equal(bldgOnce.coins, evOnce.coins + 95);
+  assert.equal(bldgOnce.gems, evOnce.gems + 3);
+  assert.equal(bldgOnce.craftingMaterials, evOnce.craftingMaterials + 5);
+  assert.equal(bldgOnce.competitiveScore, evOnce.competitiveScore + 120);
+  assert.ok(bldgOnce.lootedBuildingContainers.includes('bldg_42_0_-1_node_0'));
+  assert.ok(bldgOnce.clearedBuildings.includes('bldg_42_0_-1'));
+
+  const bldgTwice = applyImmediateLoot(bldgOnce, {
+    coins: 95,
+    gems: 3,
+    materials: 5,
+    score: 120,
+    buildingContainerId: 'bldg_42_0_-1_node_0',
+    buildingClearedId: 'bldg_42_0_-1',
+  });
+  assert.deepEqual(bldgTwice, bldgOnce);
 });

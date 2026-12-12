@@ -1,3 +1,4 @@
+import { DEFAULT_AVATAR_ID, isValidAvatarId } from '../data/avatars';
 import { instantiateEquipment } from '../data/equipment';
 import { generateMissionsForPeriod, getMissionCycleKey } from '../data/missions';
 import { createInitialOwnedWeapon } from '../data/weapons';
@@ -9,6 +10,14 @@ const DB_VERSION = 1;
 const STORE_NAME = 'player_save';
 const SAVE_KEY = 'primary_profile';
 const PREF_LS_KEY = 'military_survival_prefs_v1';
+
+function getProfileStorageKey(uid?: string | null): string {
+  return uid ? `profile_${uid}` : SAVE_KEY;
+}
+
+function getLocalStorageKey(uid?: string | null): string {
+  return uid ? `${PREF_LS_KEY}_${uid}` : PREF_LS_KEY;
+}
 
 export function getDefaultSettings(): GameSettings {
   const isTouchLikely = typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
@@ -50,6 +59,7 @@ export function createInitialSaveData(): SaveData {
   return {
     playerId: `OP-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
     callsign: 'Vanguard-01',
+    avatarId: DEFAULT_AVATAR_ID,
     worldSeed: 847291,
     currentStage: 1,
     highestCompletedStage: 0,
@@ -97,6 +107,8 @@ export function createInitialSaveData(): SaveData {
     openedRuins: [],
     discoveredRuins: [],
     completedWorldEvents: [],
+    lootedBuildingContainers: [],
+    clearedBuildings: [],
     missionsCycleKeys: {
       daily: dailyKey,
       weekly: weeklyKey,
@@ -168,12 +180,19 @@ export function migrateSaveData(raw: Partial<SaveData>): SaveData {
   const rawLang = raw.settings?.language;
   const validLanguage = rawLang && rawLang in TRANSLATION_BUNDLES ? rawLang : defaults.language;
 
+  const validAvatarId = isValidAvatarId(raw.avatarId) ? raw.avatarId! : DEFAULT_AVATAR_ID;
+
   const merged: SaveData = {
     ...base,
     ...raw,
+    avatarId: validAvatarId,
     openedRuins: Array.isArray(raw.openedRuins) ? raw.openedRuins : base.openedRuins,
     discoveredRuins: Array.isArray(raw.discoveredRuins) ? raw.discoveredRuins : base.discoveredRuins,
     completedWorldEvents: Array.isArray(raw.completedWorldEvents) ? raw.completedWorldEvents : base.completedWorldEvents,
+    lootedBuildingContainers: Array.isArray(raw.lootedBuildingContainers)
+      ? raw.lootedBuildingContainers
+      : base.lootedBuildingContainers,
+    clearedBuildings: Array.isArray(raw.clearedBuildings) ? raw.clearedBuildings : base.clearedBuildings,
     records: {
       ...base.records,
       ...(raw.records ?? {}),
@@ -191,13 +210,15 @@ export function migrateSaveData(raw: Partial<SaveData>): SaveData {
   return refreshMissionCycles(merged);
 }
 
-export async function loadSaveData(): Promise<SaveData> {
+export async function loadSaveData(uid?: string | null): Promise<SaveData> {
+  const storeKey = getProfileStorageKey(uid);
+  const lsKey = getLocalStorageKey(uid);
   try {
     const db = await openDatabase();
     const raw = await new Promise<SaveData | undefined>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.get(SAVE_KEY);
+      const req = store.get(storeKey);
       req.onsuccess = () => resolve(req.result as SaveData | undefined);
       req.onerror = () => reject(req.error);
     });
@@ -208,7 +229,7 @@ export async function loadSaveData(): Promise<SaveData> {
   } catch {
     // Fallback to localStorage backup if IndexedDB blocked
     try {
-      const ls = localStorage.getItem(PREF_LS_KEY);
+      const ls = localStorage.getItem(lsKey);
       if (ls) {
         const parsed = JSON.parse(ls) as Partial<SaveData>;
         if (parsed && parsed.playerId) {
@@ -220,14 +241,16 @@ export async function loadSaveData(): Promise<SaveData> {
     }
   }
   const fresh = createInitialSaveData();
-  await persistSaveData(fresh);
+  await persistSaveData(fresh, uid);
   return fresh;
 }
 
-export async function persistSaveData(save: SaveData): Promise<void> {
+export async function persistSaveData(save: SaveData, uid?: string | null): Promise<void> {
+  const storeKey = getProfileStorageKey(uid);
+  const lsKey = getLocalStorageKey(uid);
   const stamped: SaveData = { ...save, updatedAt: Date.now() };
   try {
-    localStorage.setItem(PREF_LS_KEY, JSON.stringify({ settings: stamped.settings, updatedAt: stamped.updatedAt }));
+    localStorage.setItem(lsKey, JSON.stringify({ settings: stamped.settings, updatedAt: stamped.updatedAt }));
   } catch {
     // ignore quota
   }
@@ -236,22 +259,22 @@ export async function persistSaveData(save: SaveData): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.put(stamped, SAVE_KEY);
+      const req = store.put(stamped, storeKey);
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);
     });
     db.close();
   } catch {
     try {
-      localStorage.setItem(PREF_LS_KEY, JSON.stringify(stamped));
+      localStorage.setItem(lsKey, JSON.stringify(stamped));
     } catch {
       // ignore
     }
   }
 }
 
-export async function resetSaveData(): Promise<SaveData> {
+export async function resetSaveData(uid?: string | null): Promise<SaveData> {
   const fresh = createInitialSaveData();
-  await persistSaveData(fresh);
+  await persistSaveData(fresh, uid);
   return fresh;
 }

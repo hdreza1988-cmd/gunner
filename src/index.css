@@ -22,8 +22,8 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #0B0E11;
-    color: #F3F4F6;
+    background-color: #091326;
+    color: #F1F5F9;
     font-family: var(--font-sans);
     touch-action: none;
     overscroll-behavior: none;
@@ -65,16 +65,16 @@ html[dir="rtl"] .font-display {
 }
 
 .tactical-scroll::-webkit-scrollbar-track {
-  background: rgba(15, 20, 26, 0.6);
+  background: rgba(16, 29, 54, 0.72);
 }
 
 .tactical-scroll::-webkit-scrollbar-thumb {
-  background: rgba(120, 130, 110, 0.45);
-  border-radius: 3px;
+  background: rgba(56, 189, 248, 0.42);
+  border-radius: 9999px;
 }
 
 .tactical-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(217, 119, 6, 0.7);
+  background: rgba(34, 211, 238, 0.78);
 }
 
 @media (prefers-reduced-motion: reduce) {
