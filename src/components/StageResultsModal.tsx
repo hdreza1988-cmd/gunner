@@ -26,7 +26,7 @@ export function StageResultsModal({
 
   return (
     <div dir={t.meta.dir} className="fixed inset-0 z-40 bg-[#050a14]/86 flex items-center justify-center p-2 sm:p-4 safe-area-overlay">
-      <div className="w-full max-w-2xl bg-[#101d36] border-2 border-cyan-500/55 rounded-xl p-3 sm:p-6 space-y-3 sm:space-y-5 max-h-[94dvh] overflow-y-auto tactical-scroll shadow-2xl">
+      <div className="w-full max-w-2xl scifi-panel border-2 border-cyan-500/55 rounded-xl p-3 sm:p-6 space-y-3 sm:space-y-5 max-h-[94dvh] overflow-y-auto tactical-scroll">
         {/* Header */}
         <div className="flex items-start justify-between border-b-2 border-cyan-500/25 pb-2.5 sm:pb-4 gap-2 sm:gap-3">
           <div>
@@ -87,7 +87,7 @@ export function StageResultsModal({
         </div>
 
         {/* Rewards Earned */}
-        <div className="bg-[#091326] border-2 border-cyan-500/35 rounded-xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-4 text-sm">
+        <div className="scifi-card border-2 border-cyan-500/35 rounded-xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-4 text-sm">
           <div>
             <span className="text-slate-400 me-2">{t.results.coinsEarned}</span>
             <span className="font-mono-num font-bold text-amber-400">+{result.coinsEarned.toLocaleString()}</span>

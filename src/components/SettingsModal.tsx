@@ -87,8 +87,8 @@ export function SettingsModal({
       dir={t.meta.dir}
       className={
         embedded
-          ? 'w-full h-full bg-[#101d36]/94 border-2 border-cyan-500/45 rounded-xl flex flex-col overflow-hidden shadow-xl'
-          : 'w-full max-w-4xl max-h-[94dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
+          ? 'w-full h-full scifi-panel border-2 border-cyan-500/45 rounded-xl flex flex-col overflow-hidden'
+          : 'w-full max-w-4xl max-h-[94dvh] scifi-panel border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden'
       }
     >
       {/* Header */}
@@ -132,7 +132,7 @@ export function SettingsModal({
       {/* Tab Content */}
       <div className="flex-1 min-h-0 overflow-y-auto tactical-scroll p-2.5 sm:p-5 space-y-4 text-xs">
         {activeTab === 'language' && (
-          <section className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 space-y-4">
+          <section className="scifi-card border-2 border-cyan-500/30 rounded-xl p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
@@ -177,7 +177,7 @@ export function SettingsModal({
         {activeTab === 'controls' && (
           <div className="space-y-4">
             {/* Targeting & Desktop */}
-            <section className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 space-y-3">
+            <section className="scifi-card border-2 border-cyan-500/30 rounded-xl p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-100">{t.settings.targetingTitle}</h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {(['nearest', 'strongest', 'highest_threat'] as TargetPriority[]).map((id) => {
@@ -202,7 +202,7 @@ export function SettingsModal({
             </section>
 
             {/* Mobile Controls & 2D Customizer */}
-            <section className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 space-y-4">
+            <section className="scifi-card border-2 border-cyan-500/30 rounded-xl p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-100">{t.settings.mobileTitle}</h3>
                 <button
@@ -413,7 +413,7 @@ export function SettingsModal({
         )}
 
         {activeTab === 'graphics' && (
-          <section className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 space-y-4">
+          <section className="scifi-card border-2 border-cyan-500/30 rounded-xl p-4 space-y-4">
             <h3 className="text-sm font-bold text-slate-100">{t.settings.graphicsTitle}</h3>
             <div className="flex flex-wrap items-center gap-2">
               {(
@@ -468,7 +468,7 @@ export function SettingsModal({
 
         {activeTab === 'audio_data' && (
           <div className="space-y-4">
-            <section className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 space-y-3">
+            <section className="scifi-card border-2 border-cyan-500/30 rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-slate-100">{t.settings.audioTitle}</h3>
                 <button
@@ -509,7 +509,7 @@ export function SettingsModal({
               </div>
             </section>
 
-            <section className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <section className="scifi-card border-2 border-cyan-500/30 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-sm font-bold text-slate-100">{t.settings.dataTitle}</h3>
               <div className="flex flex-wrap items-center gap-2">
                 <button

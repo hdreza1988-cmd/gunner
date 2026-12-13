@@ -22,7 +22,7 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #091326;
+    background-color: #060b16;
     color: #F1F5F9;
     font-family: var(--font-sans);
     touch-action: none;
@@ -57,6 +57,32 @@ html[dir="rtl"] .font-display {
   padding-right: max(0.75rem, var(--safe-right));
   padding-bottom: max(0.5rem, var(--safe-bottom));
   padding-left: max(0.75rem, var(--safe-left));
+}
+
+.scifi-panel {
+  background: linear-gradient(180deg, rgba(16, 29, 54, 0.96) 0%, rgba(8, 16, 33, 0.98) 100%);
+  box-shadow: inset 0 1px 0 rgba(103, 232, 249, 0.2), 0 18px 40px rgba(2, 6, 16, 0.72);
+}
+
+.scifi-card {
+  background: linear-gradient(180deg, rgba(10, 20, 40, 0.94) 0%, rgba(6, 12, 24, 0.98) 100%);
+  box-shadow: inset 0 1px 0 rgba(56, 189, 248, 0.14), 0 6px 18px rgba(2, 6, 16, 0.45);
+}
+
+.scifi-hud-plate {
+  background: linear-gradient(180deg, rgba(11, 21, 42, 0.86) 0%, rgba(6, 12, 26, 0.92) 100%);
+  box-shadow: inset 0 1px 0 rgba(103, 232, 249, 0.22), 0 8px 20px rgba(2, 6, 16, 0.58);
+}
+
+.scifi-chamfer {
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+}
+
+.scifi-grid-bg {
+  background-image:
+    linear-gradient(rgba(34, 211, 238, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(34, 211, 238, 0.045) 1px, transparent 1px);
+  background-size: 28px 28px;
 }
 
 .tactical-scroll::-webkit-scrollbar {

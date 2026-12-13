@@ -1,4 +1,12 @@
-import { User, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  User,
+  getRedirectResult,
+  signInWithCredential,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+} from 'firebase/auth';
 import {
   Timestamp,
   collection,
@@ -16,8 +24,34 @@ import {
 import { DEFAULT_AVATAR_ID, isValidAvatarId } from '../data/avatars';
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from '../firebase';
 import { LeaderboardEntry, SaveData } from '../types/game';
-import { createInitialSaveData, migrateSaveData, persistSaveData } from './persistence';
+import { createInitialSaveData, migrateSaveData, persistSaveData, readExistingSaveData } from './persistence';
+import {
+  isTransientFirestoreError,
+  reconcileCloudAndLocalSave,
+  sanitizeAvatarId,
+  sanitizeCallsign,
+} from './saveReconciliation';
 import { computePlayerStats } from './statCalculator';
+
+export { isTransientFirestoreError, reconcileCloudAndLocalSave, sanitizeAvatarId, sanitizeCallsign };
+
+interface CapacitorGooglePluginWindow {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    Plugins?: {
+      FirebaseAuthentication?: {
+        signInWithGoogle?: () => Promise<{
+          credential?: { idToken?: string | null; accessToken?: string | null } | null;
+        }>;
+        signOut?: () => Promise<void>;
+      };
+      GoogleAuth?: {
+        signIn?: () => Promise<{ authentication?: { idToken?: string | null } | null }>;
+        signOut?: () => Promise<void>;
+      };
+    };
+  };
+}
 
 function stripUndefinedDeep<T>(value: T): T {
   if (Array.isArray(value)) {
@@ -35,14 +69,8 @@ function stripUndefinedDeep<T>(value: T): T {
   return value;
 }
 
-export function sanitizeCallsign(raw?: string | null): string {
-  const cleaned = (raw ?? '').trim().slice(0, 24);
-  return cleaned.length >= 1 ? cleaned : 'Vanguard-01';
-}
-
-export function sanitizeAvatarId(raw?: string | null): string {
-  return isValidAvatarId(raw) && raw ? raw : DEFAULT_AVATAR_ID;
-}
+void DEFAULT_AVATAR_ID;
+void isValidAvatarId;
 
 function buildCompactCloudSaveData(save: SaveData): SaveData {
   // Keep inventory bounded for safe <= 1MB Firestore document sizing while keeping all equipped/locked/recent items
@@ -77,12 +105,80 @@ function buildMetrics(save: SaveData) {
   };
 }
 
-export async function signInWithGoogleAccount(): Promise<User> {
-  const cred = await signInWithPopup(auth, googleProvider);
-  return cred.user;
+export async function handleGoogleRedirectResult(): Promise<User | null> {
+  try {
+    const res = await getRedirectResult(auth);
+    return res?.user ?? null;
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (
+      code === 'auth/no-auth-event' ||
+      code === 'auth/missing-or-invalid-nonce' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function signInWithGoogleAccount(): Promise<User | null> {
+  if (typeof window !== 'undefined') {
+    const capWin = window as unknown as CapacitorGooglePluginWindow;
+    const fbAuthPlugin = capWin.Capacitor?.Plugins?.FirebaseAuthentication;
+    if (fbAuthPlugin?.signInWithGoogle) {
+      const nativeRes = await fbAuthPlugin.signInWithGoogle();
+      const idToken = nativeRes?.credential?.idToken;
+      if (idToken) {
+        const credential = GoogleAuthProvider.credential(idToken, nativeRes?.credential?.accessToken ?? undefined);
+        const res = await signInWithCredential(auth, credential);
+        return res.user;
+      }
+      if (auth.currentUser) return auth.currentUser;
+    }
+
+    const gAuthPlugin = capWin.Capacitor?.Plugins?.GoogleAuth;
+    if (gAuthPlugin?.signIn) {
+      const nativeRes = await gAuthPlugin.signIn();
+      const idToken = nativeRes?.authentication?.idToken;
+      if (idToken) {
+        const credential = GoogleAuthProvider.credential(idToken);
+        const res = await signInWithCredential(auth, credential);
+        return res.user;
+      }
+    }
+  }
+
+  try {
+    const cred = await signInWithPopup(auth, googleProvider);
+    return cred.user;
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 export async function signOutAccount(): Promise<void> {
+  if (typeof window !== 'undefined') {
+    const capWin = window as unknown as CapacitorGooglePluginWindow;
+    try {
+      await capWin.Capacitor?.Plugins?.FirebaseAuthentication?.signOut?.();
+    } catch {
+      // ignore native signOut fallback errors
+    }
+    try {
+      await capWin.Capacitor?.Plugins?.GoogleAuth?.signOut?.();
+    } catch {
+      // ignore native signOut fallback errors
+    }
+  }
   await signOut(auth);
 }
 
@@ -193,7 +289,9 @@ export async function loadOrInitializeCloudProfile(
   const playerPath = `players/${uid}`;
   const playerRef = doc(db, 'players', uid);
 
+  const localUidSave = await readExistingSaveData(uid);
   let existingCloudSave: SaveData | null = null;
+
   try {
     const snap = await getDoc(playerRef);
     if (snap.exists()) {
@@ -208,32 +306,29 @@ export async function loadOrInitializeCloudProfile(
       }
     }
   } catch (error) {
+    // Critical safeguard: never overwrite or discard an existing signed-in user's local UID cache on offline/network errors
+    if (isTransientFirestoreError(error) && localUidSave) {
+      return localUidSave;
+    }
     handleFirestoreError(error, OperationType.GET, playerPath);
   }
 
-  if (existingCloudSave) {
-    await persistSaveData(existingCloudSave, uid);
-    // Keep leaderboard entry synchronized
-    syncPlayerAndLeaderboard(user, existingCloudSave).catch(() => {});
-    return existingCloudSave;
+  const { resolved, shouldUploadToCloud } = reconcileCloudAndLocalSave(
+    existingCloudSave,
+    localUidSave,
+    guestSave ?? null,
+    user.displayName
+  );
+
+  await persistSaveData(resolved, uid);
+  if (!existingCloudSave) {
+    await syncPlayerAndLeaderboard(user, resolved);
+  } else if (shouldUploadToCloud) {
+    syncPlayerAndLeaderboard(user, resolved).catch(() => {});
+  } else {
+    syncPlayerAndLeaderboard(user, resolved).catch(() => {});
   }
-
-  // First-time sign-in for this Firebase account: create fresh profile or carry over active local session if on first launch
-  const base = guestSave ? migrateSaveData(guestSave) : createInitialSaveData();
-  const preferredCallsign =
-    base.callsign === 'Vanguard-01' && user.displayName
-      ? sanitizeCallsign(user.displayName)
-      : sanitizeCallsign(base.callsign);
-
-  const initialized: SaveData = {
-    ...base,
-    callsign: preferredCallsign,
-    avatarId: sanitizeAvatarId(base.avatarId),
-  };
-
-  await persistSaveData(initialized, uid);
-  await syncPlayerAndLeaderboard(user, initialized);
-  return initialized;
+  return resolved;
 }
 
 export async function fetchGlobalLeaderboard(maxRows = 50): Promise<LeaderboardEntry[]> {

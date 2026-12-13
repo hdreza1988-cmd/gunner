@@ -18,6 +18,16 @@ export type WeaponUpgradeKey =
   | 'accuracy'
   | 'special';
 
+export type ObstacleKind =
+  | 'tree'
+  | 'ruin_wall'
+  | 'barrier'
+  | 'warehouse'
+  | 'tank'
+  | 'rock'
+  | 'crate'
+  | 'building_solid';
+
 export interface WeaponConfig {
   id: string;
   name: string;
@@ -501,7 +511,27 @@ export interface HudSnapshot {
   compassLabel: string;
   compassDistancePx: number;
   nearbyInteractPrompt: string | null;
+  nearbyInteractKind?:
+    | 'interior_exit'
+    | 'interior_node'
+    | 'building_door'
+    | 'ruin_unlock'
+    | 'ruin_locked'
+    | 'supply_drop'
+    | 'ambush'
+    | 'survivor_rescue'
+    | 'equipment_warehouse'
+    | null;
+  nearbyInteractMeta?: { keyType?: KeyType; opened?: number; total?: number; sec?: number } | null;
   activeEventText: string | null;
+  activeEventInfo?: {
+    type: WorldEventData['type'];
+    pct?: number;
+    remaining?: number;
+    sec?: number;
+    opened?: number;
+    total?: number;
+  } | null;
   insideBuilding: {
     name: string;
     chestsRemaining: number;

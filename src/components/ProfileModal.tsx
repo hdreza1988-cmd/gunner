@@ -58,7 +58,7 @@ export function ProfileModal({
 
   return (
     <div dir={t.meta.dir} className="fixed inset-0 z-50 bg-[#050a14]/84 flex items-center justify-center p-2 sm:p-6 safe-area-overlay">
-      <div className="w-full max-w-5xl max-h-[94dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl">
+      <div className="w-full max-w-5xl max-h-[94dvh] scifi-panel border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-3 sm:px-5 py-2 sm:py-3 border-b-2 border-cyan-500/25 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -90,7 +90,7 @@ export function ProfileModal({
           {/* Top Row: Identity / Avatar Selector + Firebase Account Login */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* Avatar & Name Editor */}
-            <section className="lg:col-span-7 bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 space-y-4">
+            <section className="lg:col-span-7 scifi-card border-2 border-cyan-500/30 rounded-xl p-4 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-100">{t.profile.avatarTitle}</h3>
                 <span className="text-[11px] text-cyan-300/80">{save.callsign}</span>
@@ -150,7 +150,7 @@ export function ProfileModal({
             </section>
 
             {/* Firebase Account & Cloud Sync */}
-            <section className="lg:col-span-5 bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 flex flex-col justify-between gap-4">
+            <section className="lg:col-span-5 scifi-card border-2 border-cyan-500/30 rounded-xl p-4 flex flex-col justify-between gap-4">
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
@@ -230,25 +230,25 @@ export function ProfileModal({
           <section className="space-y-2.5">
             <h3 className="text-sm font-bold text-slate-100">{t.profile.powerMetricsTitle}</h3>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <div className="bg-[#091326] border-2 border-cyan-400/55 rounded-xl p-3.5">
+              <div className="scifi-card border-2 border-cyan-400/55 rounded-xl p-3.5">
                 <div className="text-cyan-300 font-semibold">{t.profile.overallPower}</div>
                 <div className="text-2xl font-mono-num font-bold text-slate-50 mt-1">{stats.totalPower.toLocaleString()}</div>
               </div>
-              <div className="bg-[#091326] border-2 border-amber-400/45 rounded-xl p-3.5">
+              <div className="scifi-card border-2 border-amber-400/45 rounded-xl p-3.5">
                 <div className="text-amber-300 font-semibold flex items-center gap-1.5">
                   <Sword className="w-3.5 h-3.5 shrink-0" />
                   <span>{t.profile.attackPower}</span>
                 </div>
                 <div className="text-2xl font-mono-num font-bold text-amber-200 mt-1">{stats.attackPower.toLocaleString()}</div>
               </div>
-              <div className="bg-[#091326] border-2 border-emerald-400/45 rounded-xl p-3.5">
+              <div className="scifi-card border-2 border-emerald-400/45 rounded-xl p-3.5">
                 <div className="text-emerald-300 font-semibold flex items-center gap-1.5">
                   <Shield className="w-3.5 h-3.5 shrink-0" />
                   <span>{t.profile.defensePower}</span>
                 </div>
                 <div className="text-2xl font-mono-num font-bold text-emerald-200 mt-1">{stats.defensePower.toLocaleString()}</div>
               </div>
-              <div className="bg-[#091326] border-2 border-violet-400/50 rounded-xl p-3.5">
+              <div className="scifi-card border-2 border-violet-400/50 rounded-xl p-3.5">
                 <div className="text-violet-300 font-semibold flex items-center gap-1.5">
                   <Zap className="w-3.5 h-3.5 shrink-0" />
                   <span>{t.profile.strikePower}</span>
@@ -259,7 +259,7 @@ export function ProfileModal({
           </section>
 
           {/* Detailed Player Combat Statistics */}
-          <section className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 space-y-3">
+          <section className="scifi-card border-2 border-cyan-500/30 rounded-xl p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-100">{t.profile.detailedStatsTitle}</h3>
               <div className="text-[11px] text-cyan-300">
@@ -314,7 +314,7 @@ export function ProfileModal({
           </section>
 
           {/* Personal Career & Sector Records */}
-          <section className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 space-y-3">
+          <section className="scifi-card border-2 border-cyan-500/30 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
                 <Trophy className="w-4 h-4 text-amber-400 shrink-0" />

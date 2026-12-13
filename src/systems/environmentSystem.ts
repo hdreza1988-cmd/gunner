@@ -1,4 +1,18 @@
-import { SeasonEnvironmentType, WeatherType } from '../types/game';
+import { BiomeType, ObstacleKind, SeasonEnvironmentType, WeatherType } from '../types/game';
+
+export type BuildingDoorVisualState = 'closed' | 'half' | 'open';
+
+export function getSeasonalGroundKey(biome: BiomeType, season: SeasonEnvironmentType): string {
+  return `tex_ground_${biome}_${season}`;
+}
+
+export function getSeasonalObstacleKey(kind: Exclude<ObstacleKind, 'building_solid'>, season: SeasonEnvironmentType): string {
+  return `tex_obs_${kind}_${season}`;
+}
+
+export function getSeasonalBuildingKey(doorState: BuildingDoorVisualState, season: SeasonEnvironmentType): string {
+  return `tex_building_${doorState}_${season}`;
+}
 
 export const SEASON_ENVIRONMENTS: readonly SeasonEnvironmentType[] = [
   'spring',

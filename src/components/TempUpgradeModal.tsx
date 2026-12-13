@@ -13,7 +13,7 @@ export function TempUpgradeModal({ language, options, onSelect }: TempUpgradeMod
 
   return (
     <div dir={t.meta.dir} className="fixed inset-0 z-40 bg-[#050a14]/82 flex items-center justify-center p-2 sm:p-4 safe-area-overlay">
-      <div className="w-full max-w-3xl max-h-[94dvh] overflow-y-auto tactical-scroll bg-[#101d36] border-2 border-cyan-500/55 rounded-xl p-3 sm:p-6 space-y-3 sm:space-y-4 shadow-2xl">
+      <div className="w-full max-w-3xl max-h-[94dvh] overflow-y-auto tactical-scroll scifi-panel border-2 border-cyan-500/55 rounded-xl p-3 sm:p-6 space-y-3 sm:space-y-4">
         <div className="flex items-center justify-between border-b-2 border-cyan-500/25 pb-2 sm:pb-3">
           <div>
             <h2 className="font-display text-base sm:text-2xl font-bold tracking-wide text-cyan-300">
@@ -32,7 +32,7 @@ export function TempUpgradeModal({ language, options, onSelect }: TempUpgradeMod
                 key={opt.id}
                 type="button"
                 onClick={() => onSelect(opt)}
-                className="min-h-[44px] text-start p-3 sm:p-4 rounded-xl bg-[#091326] hover:bg-[#16284a] border-2 border-cyan-500/40 hover:border-cyan-400 transition-colors flex flex-col justify-between gap-2.5 cursor-pointer"
+                className="min-h-[44px] text-start p-3 sm:p-4 rounded-xl scifi-card hover:bg-[#16284a] border-2 border-cyan-500/40 hover:border-cyan-400 transition-colors flex flex-col justify-between gap-2.5 cursor-pointer"
               >
                 <div className="space-y-1">
                   <div className="text-xs sm:text-base font-bold text-cyan-300">{loc?.title ?? opt.title}</div>

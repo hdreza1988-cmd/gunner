@@ -51,7 +51,7 @@ async function copyGeneratedUiAssets() {
     return matches.length > 0 ? path.join(imagesDir, matches[matches.length - 1]) : null;
   };
 
-  const backdrop = findLatest('scifi_title_backdrop_');
+  const backdrop = findLatest('title_key_art_') || findLatest('scifi_title_backdrop_');
   if (backdrop) {
     await execFileAsync('ffmpeg', [
       '-y',
@@ -67,7 +67,7 @@ async function copyGeneratedUiAssets() {
     ]);
   }
 
-  const portrait = findLatest('alien_hero_portrait_');
+  const portrait = findLatest('hero_commander_art_') || findLatest('alien_hero_portrait_');
   if (portrait) {
     await execFileAsync('ffmpeg', [
       '-y',
@@ -83,7 +83,7 @@ async function copyGeneratedUiAssets() {
     ]);
   }
 
-  const crate = findLatest('scifi_supply_pod_');
+  const crate = findLatest('armory_crate_art_') || findLatest('scifi_supply_pod_');
   if (crate) {
     await execFileAsync('ffmpeg', [
       '-y',
@@ -99,7 +99,7 @@ async function copyGeneratedUiAssets() {
     ]);
   }
 
-  const vaultBanner = findLatest('scifi_vault_banner_');
+  const vaultBanner = findLatest('vault_ruin_art_') || findLatest('scifi_vault_banner_');
   if (vaultBanner) {
     await execFileAsync('ffmpeg', [
       '-y',
@@ -112,6 +112,22 @@ async function copyGeneratedUiAssets() {
       '-q:v',
       '3',
       path.join(OUT, 'vfx', 'vault_banner.jpg'),
+    ]);
+  }
+
+  const sectorBanner = findLatest('campaign_sector_banner_');
+  if (sectorBanner) {
+    await execFileAsync('ffmpeg', [
+      '-y',
+      '-v',
+      'error',
+      '-i',
+      sectorBanner,
+      '-vf',
+      'scale=1280:720',
+      '-q:v',
+      '3',
+      path.join(OUT, 'vfx', 'campaign_sector_banner.jpg'),
     ]);
   }
 }

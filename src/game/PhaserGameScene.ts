@@ -6,14 +6,18 @@ import { instantiateEquipment } from '../data/equipment';
 import { getStageConfig } from '../data/stages';
 import { WEAPONS_CATALOG } from '../data/weapons';
 import {
-  formatTemplate,
   getLocalizedBuildingName,
-  getLocalizedRuinName,
   getLocalizedStageTitle,
   getTranslations,
 } from '../i18n';
 import { audioSystem } from '../systems/audioSystem';
 import { computeAdaptiveZoom } from '../systems/cameraMath';
+import {
+  computeObstacleAvoidanceAngle,
+  computePursuitSpeedMultiplier,
+  findRelocationNearPlayer,
+  shouldEnemyPursuePlayer,
+} from '../systems/enemyAI';
 import {
   getEnvironmentProfile,
   normalizeSeasonEnvironment,
@@ -53,6 +57,12 @@ import {
   InteriorLootNode,
   createBuildingInteriorLayout,
 } from './buildingInteriors';
+import {
+  ensureSeasonEnvironmentTextures,
+  getSeasonalBuildingKey,
+  getSeasonalGroundKey,
+  getSeasonalObstacleKey,
+} from './textures/SeasonalEnvironmentTextures';
 import { bakePlayerTexture, ensureBaseTextures } from './textures/TextureFactory';
 import {
   AMBUSH_TRIGGER_RADIUS,
@@ -68,15 +78,6 @@ import {
   getRescueWaveIds,
   openWarehouseCache,
 } from './worldEvents';
-
-function getRuinNameIndex(r: RuinData): number {
-  if (typeof r.nameIndex === 'number') return r.nameIndex;
-  let h = 0;
-  for (let i = 0; i < r.id.length; i++) {
-    h = (h * 31 + r.id.charCodeAt(i)) | 0;
-  }
-  return Math.abs(h);
-}
 
 export interface GameBridge {
   getSaveData: () => SaveData;
@@ -133,6 +134,11 @@ interface ActiveEnemy {
   phase: number;
   hitFlashTimer: number;
   slowTimer: number;
+  alerted: boolean;
+  steerSide: 1 | -1;
+  stuckTimer: number;
+  lastTrackX: number;
+  lastTrackY: number;
   alive: boolean;
 }
 
@@ -159,12 +165,12 @@ interface LoadedChunkVisuals {
   obstacleSprites: Array<{ sprite: Phaser.GameObjects.Image; obs: ObstacleRect }>;
   ruinSprite?: Phaser.GameObjects.Image;
   ruinLockSprite?: Phaser.GameObjects.Image;
-  ruinLabel?: Phaser.GameObjects.Text;
+  ruinGlow?: Phaser.GameObjects.Arc;
   eventSprite?: Phaser.GameObjects.Image;
-  eventLabel?: Phaser.GameObjects.Text;
+  eventRing?: Phaser.GameObjects.Arc;
   warehouseCrateSprites?: Phaser.GameObjects.Image[];
   buildingSprite?: Phaser.GameObjects.Image;
-  buildingLabel?: Phaser.GameObjects.Text;
+  buildingBadge?: Phaser.GameObjects.Image;
   buildingDoorGlow?: Phaser.GameObjects.Arc;
 }
 
@@ -175,7 +181,7 @@ interface ActiveInteriorSession {
   visualObjects: Phaser.GameObjects.GameObject[];
   nodeSprites: Map<string, Phaser.GameObjects.Image>;
   nodeRings: Map<string, Phaser.GameObjects.Arc>;
-  exitLabel: Phaser.GameObjects.Text;
+  exitBadge: Phaser.GameObjects.Image;
 }
 
 export class PhaserGameScene extends Phaser.Scene {
@@ -437,10 +443,7 @@ export class PhaserGameScene extends Phaser.Scene {
     }
     this.paused = false;
     audioSystem.playLootChime();
-    const save = this.bridge.getSaveData();
-    const t = getTranslations(save.settings.language);
-    const localizedTitle = t.catalog.tempUpgrades[option.id]?.title ?? option.title;
-    this.bridge.onToast(formatTemplate(t.notifications.tempUpgrade, { title: localizedTitle }), 'loot', 'loot');
+    this.bridge.onToast('', 'loot', 'loot');
   }
 
   public setSimulationPaused(paused: boolean) {
@@ -465,8 +468,6 @@ export class PhaserGameScene extends Phaser.Scene {
   public refreshPlayerAppearanceAndStats() {
     if (!this.canMutateScene()) return;
     const save = this.bridge.getSaveData();
-    const t = getTranslations(save.settings.language);
-    const fontFamily = t.meta.dir === 'rtl' ? 'Vazirmatn, sans-serif' : 'Plus Jakarta Sans, sans-serif';
     const playerKey = bakePlayerTexture(this, save);
     if (this.playerSprite.texture.key !== playerKey) {
       this.playerSprite.setTexture(playerKey, 0);
@@ -477,30 +478,6 @@ export class PhaserGameScene extends Phaser.Scene {
     }
     this.applyCameraZoom(save);
     this.recomputeStats();
-
-    for (const vis of this.loadedChunks.values()) {
-      if (vis.ruinLabel && vis.data.ruin) {
-        const r = this.persistentRuins.get(vis.data.ruin.id) ?? vis.data.ruin;
-        const text = r.opened
-          ? t.hud.openedRuinLabel
-          : getLocalizedRuinName(save.settings.language, r.ruinType, getRuinNameIndex(r));
-        vis.ruinLabel.setText(text).setStyle({ fontFamily });
-      }
-      if (vis.eventLabel && vis.data.event && !this.completedEvents.has(vis.data.event.id)) {
-        const title = t.catalog.eventTitles[vis.data.event.type] ?? vis.data.event.title;
-        vis.eventLabel.setText(title).setStyle({ fontFamily });
-      }
-      if (vis.buildingLabel && vis.data.building) {
-        const b = this.persistentBuildings.get(vis.data.building.id) ?? vis.data.building;
-        const bText = b.cleared
-          ? t.hud.buildingClearedLabel
-          : getLocalizedBuildingName(save.settings.language, b.buildingType, b.nameIndex);
-        vis.buildingLabel.setText(bText).setStyle({ fontFamily });
-      }
-    }
-    if (this.activeInterior) {
-      this.activeInterior.exitLabel.setText(t.hud.exitBuildingLabel).setStyle({ fontFamily });
-    }
     this.pushHudSnapshot();
   }
 
@@ -556,7 +533,7 @@ export class PhaserGameScene extends Phaser.Scene {
 
     this.playerSprite.setTexture(playerKey, 0);
     this.playerSprite.setOrigin(0.5, 0.5);
-    this.playerSprite.setDisplaySize(82, 82);
+    this.playerSprite.setDisplaySize(86, 86);
     this.playerSprite.setRotation(0);
     this.playerSprite.setFlipX(false);
     this.playerSprite.clearTint();
@@ -564,7 +541,13 @@ export class PhaserGameScene extends Phaser.Scene {
     const weaponTexKey = `tex_held_weapon_${save.equippedWeaponId}`;
     if (this.playerWeaponSprite) {
       if (this.textures.exists(weaponTexKey)) this.playerWeaponSprite.setTexture(weaponTexKey);
-      this.playerWeaponSprite.setPosition(this.startOriginX + 17, this.startOriginY).setRotation(0).setScale(1).setAlpha(1).setVisible(true);
+      this.playerWeaponSprite
+        .setPosition(this.startOriginX + 17, this.startOriginY)
+        .setDisplaySize(60, 22)
+        .setRotation(0)
+        .setScale(1)
+        .setAlpha(1)
+        .setVisible(true);
     }
     this.reloadMagSprite?.setVisible(false);
     this.recoilKick = 0;
@@ -604,15 +587,15 @@ export class PhaserGameScene extends Phaser.Scene {
     this.eventZoneGraphics = this.add.graphics().setDepth(4);
     this.aimLaser = this.add.graphics().setDepth(9.5);
 
-    this.playerShadow = this.add.image(0, 6, 'tex_contact_shadow').setDisplaySize(50, 50).setDepth(9);
-    this.playerSprite = this.add.sprite(0, 0, playerKey, 0).setDisplaySize(82, 82).setDepth(this.yDepth(0));
+    this.playerShadow = this.add.image(0, 6, 'tex_contact_shadow').setDisplaySize(54, 54).setDepth(9);
+    this.playerSprite = this.add.sprite(0, 0, playerKey, 0).setDisplaySize(86, 86).setDepth(this.yDepth(0));
     const initWeaponKey = this.textures.exists(`tex_held_weapon_${save.equippedWeaponId}`)
       ? `tex_held_weapon_${save.equippedWeaponId}`
       : 'tex_held_weapon_m9_service';
     this.playerWeaponSprite = this.add
       .image(17, 0, initWeaponKey)
       .setOrigin(0.25, 0.5)
-      .setDisplaySize(54, 21)
+      .setDisplaySize(60, 22)
       .setDepth(this.yDepth(0) + 0.05);
     this.reloadMagSprite = this.add.image(0, 0, 'tex_mag_cell').setDisplaySize(16, 10).setDepth(14).setVisible(false);
     this.targetReticle = this.add.graphics().setDepth(15);
@@ -753,12 +736,12 @@ export class PhaserGameScene extends Phaser.Scene {
     vis.obstacleSprites.forEach((s) => s.sprite.destroy());
     vis.ruinSprite?.destroy();
     vis.ruinLockSprite?.destroy();
-    vis.ruinLabel?.destroy();
+    vis.ruinGlow?.destroy();
     vis.eventSprite?.destroy();
-    vis.eventLabel?.destroy();
+    vis.eventRing?.destroy();
     vis.warehouseCrateSprites?.forEach((c) => c.destroy());
     vis.buildingSprite?.destroy();
-    vis.buildingLabel?.destroy();
+    vis.buildingBadge?.destroy();
     vis.buildingDoorGlow?.destroy();
   }
 
@@ -788,58 +771,105 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   private renderChunkEnvironmentOverlay(vis: LoadedChunkVisuals, env: SeasonEnvironmentType) {
+    ensureSeasonEnvironmentTextures(this, vis.data.biome, env);
+
     const profile = getEnvironmentProfile(env);
     const g = vis.envOverlayGraphics;
     g.clear();
 
-    vis.groundTile.setTint(profile.groundTint);
+    const groundKey = getSeasonalGroundKey(vis.data.biome, env);
+    if (this.textures.exists(groundKey)) {
+      vis.groundTile.setTexture(groundKey);
+      vis.groundTile.clearTint();
+    } else {
+      vis.groundTile.setTint(profile.groundTint);
+    }
+
     for (const item of vis.obstacleSprites) {
-      item.sprite.setTint(item.obs.kind === 'tree' ? profile.foliageTint : profile.structureTint);
+      if (item.obs.kind === 'building_solid') continue;
+      const obsKey = getSeasonalObstacleKey(item.obs.kind, env);
+      if (this.textures.exists(obsKey)) {
+        item.sprite.setTexture(obsKey);
+        item.sprite.clearTint();
+      } else {
+        item.sprite.setTint(item.obs.kind === 'tree' ? profile.foliageTint : profile.structureTint);
+      }
+    }
+
+    if (vis.buildingSprite) {
+      const bKey = getSeasonalBuildingKey('closed', env);
+      if (this.textures.exists(bKey)) {
+        vis.buildingSprite.setTexture(bKey);
+      }
     }
 
     const wx = vis.data.cx * CHUNK_SIZE;
     const wy = vis.data.cy * CHUNK_SIZE;
 
     if (profile.snowAccumulation > 0.25) {
-      // Crisp cartoon snow accumulation patches across terrain + frosted caps on structures/obstacles
-      g.fillStyle(0xf8fafc, 0.72);
+      // Deep cartoon snowdrifts, glacial frost ledges & frosted vault/outpost eaves
+      g.fillStyle(0xf8fafc, 0.76);
       for (const item of vis.obstacleSprites) {
-        g.fillEllipse(item.obs.x, item.obs.y - item.obs.h * 0.28, item.obs.w * 0.78, Math.max(12, item.obs.h * 0.34));
+        g.fillEllipse(item.obs.x, item.obs.y - item.obs.h * 0.28, item.obs.w * 0.82, Math.max(12, item.obs.h * 0.34));
       }
       if (vis.data.building) {
-        g.fillEllipse(vis.data.building.x, vis.data.building.y - 44, 108, 30);
+        g.fillEllipse(vis.data.building.x, vis.data.building.y - 46, 114, 30);
       }
       if (vis.data.ruin) {
-        g.fillEllipse(vis.data.ruin.x, vis.data.ruin.y - 26, 66, 20);
+        g.fillEllipse(vis.data.ruin.x, vis.data.ruin.y - 26, 68, 20);
       }
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 8; i++) {
         const px = wx + ((Math.abs(vis.data.cx * 73 + i * 197) % (CHUNK_SIZE - 140)) + 70);
         const py = wy + ((Math.abs(vis.data.cy * 91 + i * 251) % (CHUNK_SIZE - 140)) + 70);
-        g.fillStyle(0xe2e8f0, 0.28);
-        g.fillEllipse(px, py, 64, 40);
+        g.fillStyle(0xe2e8f0, 0.34);
+        g.fillEllipse(px, py, 72, 42);
+        g.fillStyle(0xffffff, 0.48);
+        g.fillEllipse(px - 8, py - 4, 34, 16);
       }
     } else if (profile.wetnessSheen > 0.55) {
-      // Dark glossy wet rainwater puddles + metallic wet specular sheen on roofs
-      for (let i = 0; i < 5; i++) {
+      // Reflective rainwater pools with double concentric ripple rings + wet roof highlights
+      for (let i = 0; i < 6; i++) {
         const px = wx + ((Math.abs(vis.data.cx * 113 + i * 179) % (CHUNK_SIZE - 160)) + 80);
         const py = wy + ((Math.abs(vis.data.cy * 137 + i * 223) % (CHUNK_SIZE - 160)) + 80);
-        g.fillStyle(0x0c4a6e, 0.34);
-        g.fillEllipse(px, py, 74, 44);
-        g.lineStyle(1.5, 0x38bdf8, 0.32);
-        g.strokeEllipse(px, py, 66, 38);
+        g.fillStyle(0x0c4a6e, 0.38);
+        g.fillEllipse(px, py, 82, 48);
+        g.lineStyle(1.8, 0x38bdf8, 0.36);
+        g.strokeEllipse(px, py, 70, 40);
+        g.lineStyle(1.2, 0xbae6fd, 0.28);
+        g.strokeEllipse(px - 6, py - 3, 34, 18);
       }
       if (vis.data.building) {
-        g.fillStyle(0x38bdf8, 0.16);
-        g.fillEllipse(vis.data.building.x - 10, vis.data.building.y - 22, 84, 24);
+        g.fillStyle(0x38bdf8, 0.18);
+        g.fillEllipse(vis.data.building.x - 10, vis.data.building.y - 22, 86, 24);
+      }
+    } else if (env === 'dense_fog') {
+      // Swirling low-lying ground mist pools & pale cyan bioluminescent fungal rings
+      for (let i = 0; i < 6; i++) {
+        const px = wx + ((Math.abs(vis.data.cx * 89 + i * 173) % (CHUNK_SIZE - 150)) + 75);
+        const py = wy + ((Math.abs(vis.data.cy * 107 + i * 239) % (CHUNK_SIZE - 150)) + 75);
+        g.fillStyle(0xcbd5e1, 0.16);
+        g.fillEllipse(px, py, 108, 48);
+        g.fillStyle(0x5eead4, 0.22);
+        g.fillCircle(px + 22, py + 8, 5);
+      }
+    } else if (env === 'summer') {
+      // Sun-scorched dusty amber ripples & cracked basalt patches
+      for (let i = 0; i < 7; i++) {
+        const px = wx + ((Math.abs(vis.data.cx * 67 + i * 163) % (CHUNK_SIZE - 140)) + 70);
+        const py = wy + ((Math.abs(vis.data.cy * 97 + i * 229) % (CHUNK_SIZE - 140)) + 70);
+        g.fillStyle(0xf59e0b, 0.18);
+        g.fillEllipse(px, py, 54, 24);
       }
     } else if (env === 'spring' || env === 'autumn') {
-      const col = env === 'spring' ? 0xf9a8d4 : 0xfb923c;
-      g.fillStyle(col, 0.32);
-      for (let i = 0; i < 8; i++) {
+      const col = env === 'spring' ? 0xf472b6 : 0xf97316;
+      const accent = env === 'spring' ? 0x34d399 : 0xfbbf24;
+      for (let i = 0; i < 9; i++) {
         const px = wx + ((Math.abs(vis.data.cx * 61 + i * 149) % (CHUNK_SIZE - 120)) + 60);
         const py = wy + ((Math.abs(vis.data.cy * 83 + i * 211) % (CHUNK_SIZE - 120)) + 60);
-        g.fillCircle(px, py, 5);
-        g.fillCircle(px + 12, py + 7, 3.5);
+        g.fillStyle(col, 0.36);
+        g.fillCircle(px, py, 5.5);
+        g.fillStyle(accent, 0.32);
+        g.fillCircle(px + 13, py + 7, 4);
       }
     }
   }
@@ -851,10 +881,7 @@ export class PhaserGameScene extends Phaser.Scene {
       this.renderChunkEnvironmentOverlay(vis, env);
     }
     if (notify) {
-      const save = this.bridge.getSaveData();
-      const t = getTranslations(save.settings.language);
-      const label = t.enums.weather[env] ?? env;
-      this.bridge.onToast(formatTemplate(t.notifications.weatherShift, { env: label }), 'info', 'weather', `env_${env}`);
+      this.bridge.onToast('', 'info', 'weather', `env_${env}`);
     }
   }
 
@@ -887,14 +914,61 @@ export class PhaserGameScene extends Phaser.Scene {
       .setDepth(0);
     this.worldLayer.add(groundTile);
 
-    // Subtle sci-fi battlefield wear details (craters, rover tracks, bio-spores)
+    // Subtle sci-fi battlefield wear details + stage layout architectural ground landmarks
     const ambientGraphics = this.add.graphics().setDepth(1);
     const envOverlayGraphics = this.add.graphics().setDepth(3.2);
+    const midX = wx + CHUNK_SIZE * 0.5;
+    const midY = wy + CHUNK_SIZE * 0.5;
+    const layoutVariant = this.stageConfig.layoutVariant;
+    const biomeAccentMap: Record<StageConfig['biome'], number> = {
+      forest: 0x2dd4bf,
+      city: 0x38bdf8,
+      base: 0x22d3ee,
+      industrial: 0xf59e0b,
+      desert: 0xfb923c,
+      restricted: 0xc084fc,
+    };
+    const biomeAccent = biomeAccentMap[data.biome] ?? 0x22d3ee;
+
+    if (layoutVariant === 'corridor_gauntlet') {
+      // Tactical reinforced transit corridor stripes along center axis
+      ambientGraphics.fillStyle(0x091326, 0.28);
+      ambientGraphics.fillRect(wx, midY - 68, CHUNK_SIZE, 136);
+      ambientGraphics.lineStyle(2, biomeAccent, 0.22);
+      ambientGraphics.lineBetween(wx, midY - 68, wx + CHUNK_SIZE, midY - 68);
+      ambientGraphics.lineBetween(wx, midY + 68, wx + CHUNK_SIZE, midY + 68);
+      for (let sx = wx + 70; sx < wx + CHUNK_SIZE - 40; sx += 150) {
+        ambientGraphics.lineStyle(2, biomeAccent, 0.26);
+        ambientGraphics.lineBetween(sx - 18, midY - 22, sx + 18, midY);
+        ambientGraphics.lineBetween(sx - 18, midY + 22, sx + 18, midY);
+      }
+    } else if (layoutVariant === 'outpost_cluster') {
+      // Colony sector perimeter paving & beacon pad
+      ambientGraphics.lineStyle(1.8, biomeAccent, 0.16);
+      ambientGraphics.strokeRect(wx + 24, wy + 24, CHUNK_SIZE - 48, CHUNK_SIZE - 48);
+      ambientGraphics.strokeCircle(midX, midY, 84);
+    } else if (layoutVariant === 'ruin_sector') {
+      // Ancient concentric monolith sigil rings & stone causeways
+      ambientGraphics.lineStyle(2, biomeAccent, 0.18);
+      ambientGraphics.strokeCircle(midX, midY, 130);
+      ambientGraphics.strokeCircle(midX, midY, 88);
+      ambientGraphics.lineBetween(wx, midY, wx + CHUNK_SIZE, midY);
+      ambientGraphics.lineBetween(midX, wy, midX, wy + CHUNK_SIZE);
+    } else {
+      // Open frontier: subtle tactical drop-zone beacon on spawn chunk
+      if (cx === spawnChunk.cx && cy === spawnChunk.cy) {
+        ambientGraphics.lineStyle(2.4, biomeAccent, 0.34);
+        ambientGraphics.strokeCircle(this.startOriginX, this.startOriginY, 72);
+        ambientGraphics.lineStyle(1.4, biomeAccent, 0.22);
+        ambientGraphics.strokeCircle(this.startOriginX, this.startOriginY, 108);
+      }
+    }
+
     for (const prop of data.ambientProps) {
       if (prop.kind === 'crater') {
         ambientGraphics.fillStyle(0x060b16, 0.36);
         ambientGraphics.fillEllipse(prop.x, prop.y, 34 * prop.scale, 28 * prop.scale);
-        ambientGraphics.lineStyle(1.5, 0x22d3ee, 0.22);
+        ambientGraphics.lineStyle(1.5, biomeAccent, 0.22);
         ambientGraphics.strokeEllipse(prop.x, prop.y, 38 * prop.scale, 31 * prop.scale);
       } else if (prop.kind === 'track') {
         ambientGraphics.lineStyle(2, 0x0f172a, 0.24);
@@ -908,52 +982,39 @@ export class PhaserGameScene extends Phaser.Scene {
       }
     }
 
-    const t = getTranslations(save.settings.language);
-    const labelFont = t.meta.dir === 'rtl' ? 'Vazirmatn, sans-serif' : 'Plus Jakarta Sans, sans-serif';
-
     const obstacleSprites: Array<{ sprite: Phaser.GameObjects.Image; obs: ObstacleRect }> = [];
     for (const obs of data.obstacles) {
       if (obs.kind === 'building_solid') continue;
       const sp = this.add.image(obs.x, obs.y, `tex_obs_${obs.kind}`).setDepth(this.yDepth(obs.y));
-      const drawW = Math.round(obs.w * 1.28);
-      const drawH = Math.round(obs.h * 1.28);
-      sp.setDisplaySize(Math.max(drawW, 70), Math.max(drawH, 70));
+      const drawW = Math.round(obs.w * 1.32);
+      const drawH = Math.round(obs.h * 1.32);
+      sp.setDisplaySize(Math.max(drawW, 74), Math.max(drawH, 74));
       obstacleSprites.push({ sprite: sp, obs });
     }
 
     let ruinSprite: Phaser.GameObjects.Image | undefined;
     let ruinLockSprite: Phaser.GameObjects.Image | undefined;
-    let ruinLabel: Phaser.GameObjects.Text | undefined;
+    let ruinGlow: Phaser.GameObjects.Arc | undefined;
     if (data.ruin) {
       const savedRuin = this.persistentRuins.get(data.ruin.id) ?? data.ruin;
       this.persistentRuins.set(savedRuin.id, savedRuin);
+      ruinGlow = this.add
+        .circle(savedRuin.x, savedRuin.y, 64, savedRuin.opened ? 0x10b981 : 0xf59e0b, 0.1)
+        .setStrokeStyle(2, savedRuin.opened ? 0x34d399 : 0xfbbf24, 0.45)
+        .setDepth(2.5);
       ruinSprite = this.add
         .image(savedRuin.x, savedRuin.y, savedRuin.opened ? 'tex_ruin_opened' : 'tex_ruin_locked')
-        .setDisplaySize(102, 102)
+        .setDisplaySize(106, 106)
         .setDepth(savedRuin.opened ? 3 : this.yDepth(savedRuin.y));
       ruinLockSprite = this.add
-        .image(savedRuin.x, savedRuin.y - 26, 'tex_lock_icon')
-        .setDisplaySize(28, 28)
+        .image(savedRuin.x, savedRuin.y - 28, 'tex_lock_icon')
+        .setDisplaySize(30, 30)
         .setDepth(17.5)
         .setVisible(!savedRuin.opened);
-      const ruinText = savedRuin.opened
-        ? t.hud.openedRuinLabel
-        : getLocalizedRuinName(save.settings.language, savedRuin.ruinType, getRuinNameIndex(savedRuin));
-      ruinLabel = this.add
-        .text(savedRuin.x, savedRuin.y - 62, ruinText, {
-          fontFamily: labelFont,
-          fontSize: '11px',
-          color: savedRuin.opened ? '#10b981' : '#fbbf24',
-          backgroundColor: 'rgba(11,14,17,0.82)',
-          padding: { x: 6, y: 2 },
-        })
-        .setOrigin(0.5)
-        .setDepth(18)
-        .setVisible(savedRuin.discovered);
     }
 
     let eventSprite: Phaser.GameObjects.Image | undefined;
-    let eventLabel: Phaser.GameObjects.Text | undefined;
+    let eventRing: Phaser.GameObjects.Arc | undefined;
     let warehouseCrateSprites: Phaser.GameObjects.Image[] | undefined;
 
     if (data.event && !this.completedEvents.has(data.event.id)) {
@@ -967,11 +1028,24 @@ export class PhaserGameScene extends Phaser.Scene {
         this.warehouseStates.set(data.event.id, whState);
       }
 
+      const evtColor =
+        data.event.type === 'ambush'
+          ? 0xf43f5e
+          : data.event.type === 'survivor_rescue'
+            ? 0x10b981
+            : data.event.type === 'equipment_warehouse'
+              ? 0xa78bfa
+              : 0x38bdf8;
+      eventRing = this.add
+        .circle(data.event.x, data.event.y, 50, evtColor, 0.1)
+        .setStrokeStyle(2, evtColor, 0.65)
+        .setDepth(2.8);
+
       const mainStillVisible = !whState || !whState.caches[0].opened;
       if (mainStillVisible) {
         eventSprite = this.add
           .image(data.event.x, data.event.y, `tex_evt_${data.event.type}`)
-          .setDisplaySize(84, 84)
+          .setDisplaySize(88, 88)
           .setDepth(this.yDepth(data.event.y));
       }
 
@@ -987,46 +1061,29 @@ export class PhaserGameScene extends Phaser.Scene {
           }
         }
       }
-
-      const eventTitle = t.catalog.eventTitles[data.event.type] ?? data.event.title;
-      eventLabel = this.add
-        .text(data.event.x, data.event.y - 46, eventTitle, {
-          fontFamily: labelFont,
-          fontSize: '11px',
-          color: '#38bdf8',
-          backgroundColor: 'rgba(11,14,17,0.82)',
-          padding: { x: 6, y: 2 },
-        })
-        .setOrigin(0.5)
-        .setDepth(18);
     }
 
     let buildingSprite: Phaser.GameObjects.Image | undefined;
-    let buildingLabel: Phaser.GameObjects.Text | undefined;
+    let buildingBadge: Phaser.GameObjects.Image | undefined;
     let buildingDoorGlow: Phaser.GameObjects.Arc | undefined;
     if (data.building) {
       const savedBldg = this.persistentBuildings.get(data.building.id) ?? data.building;
       this.persistentBuildings.set(savedBldg.id, savedBldg);
       buildingSprite = this.add
         .image(savedBldg.x, savedBldg.y, 'tex_building_closed')
-        .setDisplaySize(172, 172)
+        .setDisplaySize(184, 176)
         .setDepth(this.yDepth(savedBldg.y));
       buildingDoorGlow = this.add
-        .circle(savedBldg.doorX, savedBldg.doorY + 12, 22, savedBldg.cleared ? 0x10b981 : 0x22d3ee, 0.24)
-        .setStrokeStyle(2, savedBldg.cleared ? 0x34d399 : 0x22d3ee, 0.72)
+        .circle(savedBldg.doorX, savedBldg.doorY + 12, 24, savedBldg.cleared ? 0x10b981 : 0x22d3ee, 0.26)
+        .setStrokeStyle(2, savedBldg.cleared ? 0x34d399 : 0x22d3ee, 0.78)
         .setDepth(3);
-      const bText = savedBldg.cleared
-        ? t.hud.buildingClearedLabel
-        : getLocalizedBuildingName(save.settings.language, savedBldg.buildingType, savedBldg.nameIndex);
-      buildingLabel = this.add
-        .text(savedBldg.x, savedBldg.y - 94, bText, {
-          fontFamily: labelFont,
-          fontSize: '11px',
-          color: savedBldg.cleared ? '#34d399' : '#22d3ee',
-          backgroundColor: 'rgba(8,14,28,0.86)',
-          padding: { x: 6, y: 2 },
-        })
-        .setOrigin(0.5)
+      buildingBadge = this.add
+        .image(
+          savedBldg.x,
+          savedBldg.y - 92,
+          savedBldg.cleared ? 'tex_badge_building_cleared' : 'tex_badge_building'
+        )
+        .setDisplaySize(32, 32)
         .setDepth(18);
     }
 
@@ -1038,12 +1095,12 @@ export class PhaserGameScene extends Phaser.Scene {
       obstacleSprites,
       ruinSprite,
       ruinLockSprite,
-      ruinLabel,
+      ruinGlow,
       eventSprite,
-      eventLabel,
+      eventRing,
       warehouseCrateSprites,
       buildingSprite,
-      buildingLabel,
+      buildingBadge,
       buildingDoorGlow,
     };
     this.loadedChunks.set(data.key, vis);
@@ -1080,10 +1137,8 @@ export class PhaserGameScene extends Phaser.Scene {
     }
 
     const wave = this.stageConfig.waves[this.currentWaveIdx];
-    const save = this.bridge.getSaveData();
-    const t = getTranslations(save.settings.language);
     this.bridge.onToast(
-      formatTemplate(t.notifications.waveIncoming, { n: wave.waveNumber, total: this.stageConfig.waves.length }),
+      `W${wave.waveNumber}/${this.stageConfig.waves.length}`,
       'info',
       'info',
       `wave_${wave.waveNumber}`
@@ -1116,10 +1171,7 @@ export class PhaserGameScene extends Phaser.Scene {
     this.spawnEnemy(cfg, sx, sy, true);
     this.shakeIntensity = Math.max(this.shakeIntensity, 9);
     audioSystem.playExplosion();
-    const save = this.bridge.getSaveData();
-    const t = getTranslations(save.settings.language);
-    const bossName = t.catalog.enemies[cfg.id] ?? cfg.name;
-    this.bridge.onToast(formatTemplate(t.notifications.bossDeployed, { name: bossName }), 'warning', 'boss', 'boss_deployed');
+    this.bridge.onToast('', 'warning', 'boss', 'boss_deployed');
   }
 
   private spawnEnemy(cfg: EnemyConfig, x: number, y: number, isMissionEnemy: boolean, ambushEventId?: string) {
@@ -1175,6 +1227,11 @@ export class PhaserGameScene extends Phaser.Scene {
       phase: 1,
       hitFlashTimer: 0,
       slowTimer: 0,
+      alerted: isMissionEnemy || Boolean(cfg.isBoss) || Boolean(ambushEventId),
+      steerSide: Math.random() < 0.5 ? 1 : -1,
+      stuckTimer: 0,
+      lastTrackX: x,
+      lastTrackY: y,
       alive: true,
     });
   }
@@ -1842,6 +1899,7 @@ export class PhaserGameScene extends Phaser.Scene {
     const finalDmg = Math.max(2, Math.round(dmg * (1 - mitigation)));
 
     e.health -= finalDmg;
+    e.alerted = true;
     e.hitFlashTimer = 0.08;
     e.hurtAnimTimer = 0.16;
     e.sprite.setTint(0xfef08a);
@@ -1910,7 +1968,6 @@ export class PhaserGameScene extends Phaser.Scene {
     this.sessionCoins += coins;
     this.sessionScore += score;
 
-    const t = getTranslations(save.settings.language);
     let droppedKey: KeyType | undefined;
     if (e.cfg.keyDropChance > 0) {
       const pityTriggered = save.keyPityCounter >= 4;
@@ -1920,8 +1977,7 @@ export class PhaserGameScene extends Phaser.Scene {
           ? Math.min(3, Math.floor(this.stageConfig.stageNumber / 2))
           : Math.floor(Math.random() * Math.min(4, 1 + Math.ceil(this.stageConfig.stageNumber / 2)));
         droppedKey = keyTypes[idx];
-        const keyLabel = t.enums.keys[droppedKey] ?? droppedKey;
-        this.bridge.onToast(formatTemplate(t.notifications.keyRecovered, { key: keyLabel }), 'loot', 'loot', `key_${droppedKey}`);
+        this.bridge.onToast('+1', 'loot', 'lock', `key_${droppedKey}`);
         audioSystem.playLootChime();
       }
     }
@@ -1934,16 +1990,9 @@ export class PhaserGameScene extends Phaser.Scene {
         const pool = ['assault_helmet', 'assault_vest', 'recon_gloves', 'recon_boots', 'heavy_vest', 'heavy_pants', 'std_gloves'];
         droppedItem = instantiateEquipment(pool[Math.floor(Math.random() * pool.length)], rarity, Math.max(1, this.stageConfig.stageNumber));
         this.sessionLoot.push(droppedItem);
-        const rarityLabel = t.enums.rarities[droppedItem.rarity] ?? droppedItem.rarity;
-        const itemName = t.catalog.equipment[droppedItem.templateId]?.name ?? droppedItem.name;
-        this.bridge.onToast(
-          formatTemplate(t.notifications.lootDrop, { rarity: rarityLabel, name: itemName }),
-          'loot',
-          'loot',
-          `loot_${droppedItem.templateId}`
-        );
+        this.bridge.onToast('', 'loot', 'loot', `loot_${droppedItem.templateId}`);
       } else {
-        this.notifyInventoryFull(t);
+        this.notifyInventoryFull();
       }
     }
 
@@ -1959,10 +2008,10 @@ export class PhaserGameScene extends Phaser.Scene {
     });
   }
 
-  private notifyInventoryFull(t: ReturnType<typeof getTranslations>) {
+  private notifyInventoryFull() {
     if (this.fullInvToastCooldown > 0) return;
     this.fullInvToastCooldown = 4.0;
-    this.bridge.onToast(t.notifications.inventoryFull, 'warning', 'inventory', 'inv_full');
+    this.bridge.onToast('60/60', 'warning', 'inventory', 'inv_full');
   }
 
   private damagePlayer(rawDamage: number) {
@@ -2016,7 +2065,18 @@ export class PhaserGameScene extends Phaser.Scene {
         e.cfg.attackRange <= 75
           ? e.cfg.attackRange
           : Math.min(e.cfg.attackRange, Math.max(170, 440 * envProfile.enemyDetectionScale));
-      const canSensePlayer = e.cfg.isBoss || dist <= effectiveDetectRange * 1.25;
+
+      const canSensePlayer = shouldEnemyPursuePlayer({
+        isMissionEnemy: e.isMissionEnemy,
+        isBoss: Boolean(e.cfg.isBoss),
+        hasAmbushEvent: Boolean(e.ambushEventId),
+        alreadyAlerted: e.alerted,
+        distanceToPlayer: dist,
+        effectiveDetectRange,
+      });
+      if (canSensePlayer) {
+        e.alerted = true;
+      }
 
       // Strict 90° top-down facing: rotate cleanly toward player 360° (no 2.5D flipX)
       e.prevRotRad = e.sprite.rotation;
@@ -2028,9 +2088,7 @@ export class PhaserGameScene extends Phaser.Scene {
       if (e.cfg.isBoss) {
         if (e.health < e.maxHealth * 0.5 && e.phase === 1) {
           e.phase = 2;
-          const tBoss = getTranslations(this.bridge.getSaveData().settings.language);
-          const bossName = tBoss.catalog.enemies[e.cfg.id] ?? e.cfg.name;
-          this.bridge.onToast(formatTemplate(tBoss.notifications.bossPhase2, { name: bossName }), 'warning', 'boss', 'boss_phase2');
+          this.bridge.onToast('II', 'warning', 'boss', 'boss_phase2');
           this.shakeIntensity = Math.max(this.shakeIntensity, 7);
         }
         if (e.specialCooldown <= 0) {
@@ -2047,12 +2105,62 @@ export class PhaserGameScene extends Phaser.Scene {
       let isMoving = false;
       if (dist > stopDist) {
         isMoving = true;
-        const moveSpd = (canSensePlayer ? e.cfg.speed : e.cfg.speed * 0.52) * (e.slowTimer > 0 ? 0.55 : 1.0);
-        const steerAngle = this.computeSteeringAngle(e.sprite.x, e.sprite.y, desiredFacing, e.cfg.radius, obstacles);
+        const pursuitMult = canSensePlayer ? computePursuitSpeedMultiplier(dist, Boolean(e.cfg.isBoss)) : 0.52;
+        const moveSpd = e.cfg.speed * pursuitMult * (e.slowTimer > 0 ? 0.55 : 1.0);
+        const steerAngle = computeObstacleAvoidanceAngle(
+          e.sprite.x,
+          e.sprite.y,
+          desiredFacing,
+          e.cfg.radius,
+          obstacles,
+          e.steerSide
+        );
         const nx = e.sprite.x + Math.cos(steerAngle) * moveSpd * dt;
         const ny = e.sprite.y + Math.sin(steerAngle) * moveSpd * dt;
         const resolved = this.resolveObstacleSlide(nx, ny, e.cfg.radius, obstacles);
-        e.sprite.setPosition(resolved.x, resolved.y);
+        const actualMove = Math.hypot(resolved.x - e.sprite.x, resolved.y - e.sprite.y);
+
+        if (actualMove < moveSpd * dt * 0.22) {
+          e.stuckTimer += dt;
+          if (e.stuckTimer > 0.45) {
+            e.steerSide = e.steerSide === 1 ? -1 : 1;
+            if (!e.cfg.isBoss && dist > 1050 && e.stuckTimer > 1.2) {
+              const reloc = findRelocationNearPlayer(
+                this.playerSprite.x,
+                this.playerSprite.y,
+                angleToPlayer + Math.PI,
+                e.cfg.radius,
+                obstacles,
+                680
+              );
+              e.sprite.setPosition(reloc.x, reloc.y);
+              e.stuckTimer = 0;
+            } else if (e.stuckTimer > 0.9) {
+              e.stuckTimer = 0;
+            }
+          }
+        } else {
+          e.stuckTimer = Math.max(0, e.stuckTimer - dt * 2);
+          e.sprite.setPosition(resolved.x, resolved.y);
+        }
+
+        // Keep off-map stranded regular enemies closing smoothly into active tactical arena
+        if (!e.cfg.isBoss && e.isMissionEnemy && dist > 1750) {
+          const reloc = findRelocationNearPlayer(
+            this.playerSprite.x,
+            this.playerSprite.y,
+            angleToPlayer + Math.PI,
+            e.cfg.radius,
+            obstacles,
+            680
+          );
+          e.sprite.setPosition(reloc.x, reloc.y);
+          e.stuckTimer = 0;
+        }
+        e.lastTrackX = e.sprite.x;
+        e.lastTrackY = e.sprite.y;
+      } else {
+        e.stuckTimer = 0;
       }
       e.sprite.setDepth(this.yDepth(e.sprite.y));
       e.shadow.setPosition(e.sprite.x, e.sprite.y + 6);
@@ -2101,7 +2209,7 @@ export class PhaserGameScene extends Phaser.Scene {
         prepareAnimTimer: e.prepareAnimTimer,
         turnDeltaRad: enemyTurnDelta,
         isMoving,
-        isRunning: e.cfg.speed >= 120 || e.slowTimer <= 0 && e.phase === 2,
+        isRunning: e.cfg.speed >= 120 || dist > 780 || (e.slowTimer <= 0 && e.phase === 2),
       });
       const targetAnim = `enemy_${targetState}_${e.cfg.id}`;
       if (this.anims.exists(targetAnim) && e.sprite.anims.currentAnim?.key !== targetAnim) {
@@ -2113,30 +2221,6 @@ export class PhaserGameScene extends Phaser.Scene {
       e.hpFill.setPosition(e.sprite.x, e.sprite.y - e.cfg.radius - 14);
       e.hpFill.width = Math.max(1, (barW - 2) * Math.max(0, e.health / e.maxHealth));
     }
-  }
-
-  private computeSteeringAngle(x: number, y: number, desired: number, radius: number, obstacles: ObstacleRect[]): number {
-    const probeDist = radius + 28;
-    const offsets = [0, 0.55, -0.55, 1.15, -1.15];
-    for (const off of offsets) {
-      const ang = desired + off;
-      const px = x + Math.cos(ang) * probeDist;
-      const py = y + Math.sin(ang) * probeDist;
-      let blocked = false;
-      for (const obs of obstacles) {
-        if (
-          px >= obs.x - obs.w * 0.5 - radius * 0.5 &&
-          px <= obs.x + obs.w * 0.5 + radius * 0.5 &&
-          py >= obs.y - obs.h * 0.5 - radius * 0.5 &&
-          py <= obs.y + obs.h * 0.5 + radius * 0.5
-        ) {
-          blocked = true;
-          break;
-        }
-      }
-      if (!blocked) return ang;
-    }
-    return desired + Math.PI * 0.5;
   }
 
   private executeBossSpecial(boss: ActiveEnemy) {
@@ -2218,7 +2302,6 @@ export class PhaserGameScene extends Phaser.Scene {
     if (!owned || !owned.unlocked || this.abilityCooldowns[id] > 0) return;
 
     this.completeTutorialStep('ability');
-    const t = getTranslations(save.settings.language);
     const cfg = ABILITIES_CATALOG[id];
     this.abilityCooldowns[id] = cfg.cooldown;
     const lvl = owned.level;
@@ -2241,15 +2324,15 @@ export class PhaserGameScene extends Phaser.Scene {
       this.playerHealth = Math.min(this.stats.maxHealth, this.playerHealth + heal);
       audioSystem.playLootChime();
       this.spawnImpactSpark(this.playerSprite.x, this.playerSprite.y, 0x10b981, 14);
-      this.bridge.onToast(formatTemplate(t.notifications.medkitApplied, { heal }), 'info', 'info', 'ab_medkit');
+      this.bridge.onToast(`+${heal}`, 'loot', 'loot', 'ab_medkit');
     } else if (id === 'drone') {
       this.droneTimer = 11 + lvl * 2;
       audioSystem.playUiClick(780);
-      this.bridge.onToast(t.notifications.droneDeployed, 'info', 'info', 'ab_drone');
+      this.bridge.onToast('', 'info', 'info', 'ab_drone');
     } else if (id === 'airstrike') {
       const cx = this.lockedEnemy ? this.lockedEnemy.sprite.x : this.playerSprite.x + Math.cos(this.playerAimAngle) * 200;
       const cy = this.lockedEnemy ? this.lockedEnemy.sprite.y : this.playerSprite.y + Math.sin(this.playerAimAngle) * 200;
-      this.bridge.onToast(t.notifications.airstrikeInbound, 'warning', 'warning', 'ab_airstrike');
+      this.bridge.onToast('', 'warning', 'warning', 'ab_airstrike');
       for (let s = 0; s < 3; s++) {
         const sx = cx + (Math.random() - 0.5) * 120;
         const sy = cy + (Math.random() - 0.5) * 120;
@@ -2269,7 +2352,7 @@ export class PhaserGameScene extends Phaser.Scene {
       this.adrenalineTimer = 7 + lvl;
       this.recomputeStats();
       audioSystem.playLootChime();
-      this.bridge.onToast(t.notifications.adrenalineActive, 'info', 'info', 'ab_adrenaline');
+      this.bridge.onToast('', 'info', 'info', 'ab_adrenaline');
     }
   }
 
@@ -2402,29 +2485,22 @@ export class PhaserGameScene extends Phaser.Scene {
 
   private startWorldEvent(ev: WorldEventData) {
     if (this.completedEvents.has(ev.id) || this.activeWorldEvent?.event.id === ev.id) return;
-    const save = this.bridge.getSaveData();
-    const t = getTranslations(save.settings.language);
     const state = createActiveEventState(ev);
     this.activeWorldEvent = state;
 
     if (ev.type === 'supply_drop') {
       audioSystem.playUiClick(740);
-      this.bridge.onToast(t.notifications.supplySecuring, 'info', 'info', `evt_start_${ev.id}`);
+      this.bridge.onToast('', 'info', 'info', `evt_start_${ev.id}`);
     } else if (ev.type === 'ambush') {
       const ids = getAmbushSpawnIds(this.stageConfig.stageNumber);
       state.ambushSpawnedCount = ids.length;
       this.spawnEventEnemyIds(ids, ev.x, ev.y, 175, 255, ev.id);
       audioSystem.playExplosion();
       this.shakeIntensity = Math.max(this.shakeIntensity, 5.5);
-      this.bridge.onToast(t.notifications.ambushTriggered, 'warning', 'warning', `evt_start_${ev.id}`);
+      this.bridge.onToast('', 'warning', 'warning', `evt_start_${ev.id}`);
     } else if (ev.type === 'survivor_rescue') {
       audioSystem.playUiClick(820);
-      this.bridge.onToast(
-        formatTemplate(t.notifications.rescueStarted, { sec: Math.round(RESCUE_HOLD_DURATION_SEC) }),
-        'warning',
-        'warning',
-        `evt_start_${ev.id}`
-      );
+      this.bridge.onToast(`${Math.round(RESCUE_HOLD_DURATION_SEC)}s`, 'warning', 'warning', `evt_start_${ev.id}`);
     }
   }
 
@@ -2445,15 +2521,14 @@ export class PhaserGameScene extends Phaser.Scene {
       if (vis.data.event?.id === ev.id) {
         vis.eventSprite?.destroy();
         vis.eventSprite = undefined;
-        vis.eventLabel?.destroy();
-        vis.eventLabel = undefined;
+        vis.eventRing?.destroy();
+        vis.eventRing = undefined;
         vis.warehouseCrateSprites?.forEach((c) => c.destroy());
         vis.warehouseCrateSprites = undefined;
       }
     }
 
     const save = this.bridge.getSaveData();
-    const t = getTranslations(save.settings.language);
     const reward = buildEventCompletionReward(ev, this.stageConfig.stageNumber);
 
     this.sessionCoins += reward.coins;
@@ -2477,7 +2552,7 @@ export class PhaserGameScene extends Phaser.Scene {
         this.sessionLoot.push(awardedItem);
       } else {
         awardedItem = undefined;
-        this.notifyInventoryFull(t);
+        this.notifyInventoryFull();
       }
     }
 
@@ -2485,12 +2560,7 @@ export class PhaserGameScene extends Phaser.Scene {
     if (reward.keyDropChance > 0 && Math.random() < reward.keyDropChance) {
       const keys: KeyType[] = ['shelter', 'weapon_storage', 'vault', 'classified'];
       droppedKey = keys[Math.min(3, Math.floor(Math.random() * (1 + Math.ceil(this.stageConfig.stageNumber / 2))))];
-      this.bridge.onToast(
-        formatTemplate(t.notifications.keyRecovered, { key: t.enums.keys[droppedKey] ?? droppedKey }),
-        'loot',
-        'loot',
-        `evt_key_${droppedKey}`
-      );
+      this.bridge.onToast('+1', 'loot', 'lock', `evt_key_${droppedKey}`);
     }
 
     this.spawnImpactSpark(ev.x, ev.y, 0x38bdf8, 16);
@@ -2506,13 +2576,11 @@ export class PhaserGameScene extends Phaser.Scene {
       eventCompletedId: ev.id,
     });
 
-    const title = t.catalog.eventTitles[ev.type] ?? ev.title;
-    this.bridge.onToast(formatTemplate(t.notifications.eventSecured, { title, coins: reward.coins }), 'loot', 'loot', `evt_done_${ev.id}`);
+    this.bridge.onToast(`+${reward.coins}`, 'loot', 'loot', `evt_done_${ev.id}`);
   }
 
   private updateWorldInteractions(dt: number) {
     const save = this.bridge.getSaveData();
-    const t = getTranslations(save.settings.language);
 
     if (!this.activeInterior) {
       for (const chunk of this.loadedChunks.values()) {
@@ -2523,10 +2591,9 @@ export class PhaserGameScene extends Phaser.Scene {
             if (d < this.stats.detectionRange * 0.72) {
               r.discovered = true;
               this.persistentRuins.set(r.id, r);
-              chunk.ruinLabel?.setVisible(true);
+              chunk.ruinGlow?.setStrokeStyle(2.5, r.opened ? 0x34d399 : 0xfbbf24, 0.8);
               this.bridge.onCollectLoot({ ruinDiscoveredId: r.id });
-              const localizedName = getLocalizedRuinName(save.settings.language, r.ruinType, getRuinNameIndex(r));
-              this.bridge.onToast(formatTemplate(t.notifications.discovered, { name: localizedName }), 'info', 'info', `disc_${r.id}`);
+              this.bridge.onToast('', 'info', 'info', `disc_${r.id}`);
             }
           }
         }
@@ -2580,7 +2647,7 @@ export class PhaserGameScene extends Phaser.Scene {
       this.eventZoneGraphics.strokePath();
 
       if (prevInZone && !step.inZone) {
-        this.bridge.onToast(t.notifications.eventHoldZone, 'warning', 'warning', `evt_hold_${ev.id}`);
+        this.bridge.onToast('', 'warning', 'warning', `evt_hold_${ev.id}`);
       }
 
       if (step.triggerRescueWave1) {
@@ -2611,11 +2678,13 @@ export class PhaserGameScene extends Phaser.Scene {
     this.completeTutorialStep('auto_door');
 
     const vis = this.loadedChunks.get(b.chunkKey);
-    vis?.buildingSprite?.setTexture('tex_building_half');
+    const halfKey = getSeasonalBuildingKey('half', this.currentEnvironment);
+    vis?.buildingSprite?.setTexture(this.textures.exists(halfKey) ? halfKey : 'tex_building_half');
     this.spawnImpactSpark(b.doorX, b.doorY, 0x22d3ee, 10);
 
     this.time.delayedCall(120, () => {
-      vis?.buildingSprite?.setTexture('tex_building_open');
+      const openKey = getSeasonalBuildingKey('open', this.currentEnvironment);
+      vis?.buildingSprite?.setTexture(this.textures.exists(openKey) ? openKey : 'tex_building_open');
     });
 
     this.time.delayedCall(260, () => {
@@ -2627,8 +2696,6 @@ export class PhaserGameScene extends Phaser.Scene {
 
   private enterBuildingInterior(b: BuildingData) {
     const save = this.bridge.getSaveData();
-    const t = getTranslations(save.settings.language);
-    const labelFont = t.meta.dir === 'rtl' ? 'Vazirmatn, sans-serif' : 'Plus Jakarta Sans, sans-serif';
     const lootedSet = new Set(save.lootedBuildingContainers ?? []);
     const layout = createBuildingInteriorLayout(b, lootedSet, this.stageConfig.stageNumber);
 
@@ -2678,19 +2745,13 @@ export class PhaserGameScene extends Phaser.Scene {
       visualObjects.push(dsp);
     }
 
-    // South Exit Airlock Pad
+    // South Exit Airlock Pad with pure icon badge
     const exitPad = this.add.image(layout.exitPadX, layout.exitPadY, 'tex_interior_exit_pad').setDisplaySize(104, 64).setDepth(3);
-    const exitLabel = this.add
-      .text(layout.exitPadX, layout.exitPadY - 38, t.hud.exitBuildingLabel, {
-        fontFamily: labelFont,
-        fontSize: '11px',
-        color: '#34d399',
-        backgroundColor: 'rgba(6,12,24,0.88)',
-        padding: { x: 6, y: 2 },
-      })
-      .setOrigin(0.5)
+    const exitBadge = this.add
+      .image(layout.exitPadX, layout.exitPadY - 38, 'tex_badge_exit')
+      .setDisplaySize(32, 32)
       .setDepth(18);
-    visualObjects.push(exitPad, exitLabel);
+    visualObjects.push(exitPad, exitBadge);
 
     // Interactive Loot Nodes (Chests, Holo Consoles, Cryo Caches)
     for (const node of layout.lootNodes) {
@@ -2723,7 +2784,7 @@ export class PhaserGameScene extends Phaser.Scene {
       visualObjects,
       nodeSprites,
       nodeRings,
-      exitLabel,
+      exitBadge,
     };
 
     // Hide bullets & pause exterior clutter visually inside room
@@ -2735,8 +2796,7 @@ export class PhaserGameScene extends Phaser.Scene {
     this.cameras.main.flash(180, 12, 32, 48, false);
 
     audioSystem.setEnvironmentAudio(this.currentEnvironment, false);
-    const bName = getLocalizedBuildingName(save.settings.language, b.buildingType, b.nameIndex);
-    this.bridge.onToast(formatTemplate(t.notifications.enteredBuilding, { name: bName }), 'info', 'info', `enter_${b.id}`);
+    this.bridge.onToast('', 'info', 'info', `enter_${b.id}`);
     this.pushHudSnapshot();
   }
 
@@ -2763,7 +2823,8 @@ export class PhaserGameScene extends Phaser.Scene {
 
     // Close exterior door cleanly behind player
     this.time.delayedCall(220, () => {
-      vis?.buildingSprite?.setTexture('tex_building_closed');
+      const closedKey = getSeasonalBuildingKey('closed', this.currentEnvironment);
+      vis?.buildingSprite?.setTexture(this.textures.exists(closedKey) ? closedKey : 'tex_building_closed');
       this.buildingTransitioning = false;
     });
     this.pushHudSnapshot();
@@ -2774,7 +2835,6 @@ export class PhaserGameScene extends Phaser.Scene {
     const target = this.getNearbyInteractable();
     if (!target) return;
     const save = this.bridge.getSaveData();
-    const t = getTranslations(save.settings.language);
 
     if (target.type === 'building_door') {
       this.autoInteractCooldown = 0.7;
@@ -2820,7 +2880,7 @@ export class PhaserGameScene extends Phaser.Scene {
         b.cleared = true;
         this.persistentBuildings.set(b.id, b);
         const vis = this.loadedChunks.get(b.chunkKey);
-        vis?.buildingLabel?.setText(t.hud.buildingClearedLabel).setColor('#34d399');
+        vis?.buildingBadge?.setTexture('tex_badge_building_cleared');
         vis?.buildingDoorGlow?.setFillStyle(0x10b981, 0.24).setStrokeStyle(2, 0x34d399, 0.72);
       }
 
@@ -2835,7 +2895,7 @@ export class PhaserGameScene extends Phaser.Scene {
           this.sessionLoot.push(awardedItem);
         } else {
           awardedItem = undefined;
-          this.notifyInventoryFull(t);
+          this.notifyInventoryFull();
         }
       }
 
@@ -2850,24 +2910,9 @@ export class PhaserGameScene extends Phaser.Scene {
         buildingClearedId: allCleared ? b.id : undefined,
       });
 
-      this.bridge.onToast(
-        formatTemplate(t.notifications.buildingLootCollected, {
-          coins: node.rewardCoins,
-          materials: node.rewardMaterials,
-        }),
-        'loot',
-        'loot',
-        'bldg_loot'
-      );
+      this.bridge.onToast(`+${node.rewardCoins}`, 'loot', 'loot', 'bldg_loot');
       if (awardedItem) {
-        const rarityLabel = t.enums.rarities[awardedItem.rarity] ?? awardedItem.rarity;
-        const itemName = t.catalog.equipment[awardedItem.templateId]?.name ?? awardedItem.name;
-        this.bridge.onToast(
-          formatTemplate(t.notifications.lootDrop, { rarity: rarityLabel, name: itemName }),
-          'loot',
-          'loot',
-          `loot_${awardedItem.templateId}`
-        );
+        this.bridge.onToast('', 'loot', 'loot', `loot_${awardedItem.templateId}`);
       }
       this.pushHudSnapshot();
       return;
@@ -2876,7 +2921,6 @@ export class PhaserGameScene extends Phaser.Scene {
     if (target.type === 'ruin') {
       const r = target.ruin;
       const keyCount = save.keys[r.ruinType] ?? 0;
-      const keyLabel = t.enums.keys[r.ruinType] ?? r.ruinType;
       if (keyCount <= 0) {
         if (!fromAuto || this.needKeyToastCooldown <= 0) {
           this.needKeyToastCooldown = 3.5;
@@ -2889,12 +2933,7 @@ export class PhaserGameScene extends Phaser.Scene {
               yoyo: true,
             });
           }
-          this.bridge.onToast(
-            `${t.notifications.needKeyShort} · ${keyLabel}`,
-            'warning',
-            'lock',
-            `need_key_${r.ruinType}`
-          );
+          this.bridge.onToast('', 'warning', 'lock', `need_key_${r.ruinType}`);
           audioSystem.playUiClick(240);
           if (!hasCompletedTutorial(save, 'locked_ruin') && isTutorialEligibleForStage('locked_ruin', this.stageConfig.stageNumber)) {
             this.lockedRuinHintTimer = 4.2;
@@ -2913,7 +2952,7 @@ export class PhaserGameScene extends Phaser.Scene {
       const vis = this.loadedChunks.get(r.chunkKey);
       vis?.ruinSprite?.setTexture('tex_ruin_opened').setDepth(3);
       vis?.ruinLockSprite?.setVisible(false);
-      vis?.ruinLabel?.setText(t.hud.openedRuinLabel).setColor('#10b981');
+      vis?.ruinGlow?.setFillStyle(0x10b981, 0.1).setStrokeStyle(2, 0x34d399, 0.55);
 
       const exclusiveIds = ['classified_helmet', 'classified_vest', 'assault_vest', 'recon_helmet', 'heavy_vest'];
       const rarities: Rarity[] = r.ruinType === 'classified' || r.ruinType === 'vault' ? ['Epic', 'Legendary'] : ['Rare', 'Epic'];
@@ -2936,7 +2975,7 @@ export class PhaserGameScene extends Phaser.Scene {
         this.sessionLoot.push(item);
       } else {
         item = undefined;
-        this.notifyInventoryFull(t);
+        this.notifyInventoryFull();
       }
 
       audioSystem.playLootChime();
@@ -2949,23 +2988,7 @@ export class PhaserGameScene extends Phaser.Scene {
         ruinOpenedId: r.id,
         ruinKeyUsed: r.ruinType,
       });
-      if (item) {
-        const rarityLabel = t.enums.rarities[item.rarity] ?? item.rarity;
-        const itemName = t.catalog.equipment[item.templateId]?.name ?? item.name;
-        this.bridge.onToast(
-          formatTemplate(t.notifications.vaultOpened, { rarity: rarityLabel, name: itemName, gems: bonusGems }),
-          'loot',
-          'loot',
-          `vault_${r.id}`
-        );
-      } else {
-        this.bridge.onToast(
-          `${t.hud.openedRuinLabel} +${bonusGems} ${t.common.gems}`,
-          'loot',
-          'loot',
-          `vault_${r.id}`
-        );
-      }
+      this.bridge.onToast(`+${bonusGems}`, 'loot', 'loot', `vault_${r.id}`);
     } else if (target.type === 'event') {
       const ev = target.event;
       this.autoInteractCooldown = 0.32;
@@ -3004,16 +3027,7 @@ export class PhaserGameScene extends Phaser.Scene {
           this.sessionMaterials += 3;
           audioSystem.playLootChime();
           this.bridge.onCollectLoot({ coins: 20, materials: 3 });
-          this.bridge.onToast(
-            formatTemplate(t.notifications.warehouseCacheOpened, {
-              opened: res.openedCount,
-              total: res.totalCount,
-              materials: 3,
-            }),
-            'loot',
-            'loot',
-            `wh_${ev.id}`
-          );
+          this.bridge.onToast(`${res.openedCount}/${res.totalCount}`, 'loot', 'loot', `wh_${ev.id}`);
         }
       } else {
         this.startWorldEvent(ev);
@@ -3164,31 +3178,29 @@ export class PhaserGameScene extends Phaser.Scene {
     this.bridge.onStageFinished(result);
   }
 
-  private formatActiveEventHudText(lang: SaveData['settings']['language']): string | null {
-    const t = getTranslations(lang);
+  private getActiveEventHudInfo(): HudSnapshot['activeEventInfo'] {
     if (this.activeWorldEvent) {
       const ev = this.activeWorldEvent.event;
       if (ev.type === 'supply_drop') {
         const pct = Math.min(100, Math.round((this.activeWorldEvent.elapsed / Math.max(0.1, this.activeWorldEvent.duration)) * 100));
-        return formatTemplate(t.hud.activeEventSupply, { pct });
+        return { type: 'supply_drop', pct };
       }
       if (ev.type === 'ambush') {
         const remaining = this.enemies.filter((e) => e.alive && e.ambushEventId === ev.id).length;
-        return formatTemplate(t.hud.activeEventAmbush, { n: remaining });
+        return { type: 'ambush', remaining };
       }
       if (ev.type === 'survivor_rescue') {
         const sec = Math.max(0, Math.ceil(this.activeWorldEvent.duration - this.activeWorldEvent.elapsed));
-        return formatTemplate(t.hud.activeEventRescue, { sec });
+        return { type: 'survivor_rescue', sec };
       }
     }
-    // Check if player has partially looted an equipment warehouse nearby
     for (const [evId, wh] of this.warehouseStates.entries()) {
       if (this.completedEvents.has(evId)) continue;
       const opened = wh.caches.filter((c) => c.opened).length;
       if (opened > 0 && opened < wh.caches.length) {
         const d = Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, wh.event.x, wh.event.y);
         if (d < 420) {
-          return formatTemplate(t.hud.activeEventWarehouse, { opened, total: wh.caches.length });
+          return { type: 'equipment_warehouse', opened, total: wh.caches.length };
         }
       }
     }
@@ -3200,7 +3212,13 @@ export class PhaserGameScene extends Phaser.Scene {
     const lang = save.settings.language;
     const t = getTranslations(lang);
     const boss = this.enemies.find((e) => e.alive && e.cfg.isBoss);
-    const missionLiving = this.enemies.filter((e) => e.alive && e.isMissionEnemy);
+    const missionLiving = this.enemies
+      .filter((e) => e.alive && e.isMissionEnemy)
+      .sort(
+        (a, b) =>
+          Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, a.sprite.x, a.sprite.y) -
+          Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, b.sprite.x, b.sprite.y)
+      );
     const nearestObjective = missionLiving[0];
     const objX = boss ? boss.sprite.x : nearestObjective ? nearestObjective.sprite.x : null;
     const objY = boss ? boss.sprite.y : nearestObjective ? nearestObjective.sprite.y : null;
@@ -3211,38 +3229,29 @@ export class PhaserGameScene extends Phaser.Scene {
       objX !== null && objY !== null ? Math.round(Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, objX, objY)) : 0;
 
     const nearby = this.getNearbyInteractable();
-    let nearbyInteractPrompt: string | null = null;
+    let nearbyInteractKind: HudSnapshot['nearbyInteractKind'] = null;
+    let nearbyInteractMeta: HudSnapshot['nearbyInteractMeta'] = null;
+
     if (nearby?.type === 'interior_exit') {
-      nearbyInteractPrompt = t.hud.exitBuildingPrompt;
+      nearbyInteractKind = 'interior_exit';
     } else if (nearby?.type === 'interior_node') {
-      nearbyInteractPrompt = t.hud.collectContainerPrompt;
+      nearbyInteractKind = 'interior_node';
     } else if (nearby?.type === 'building_door') {
-      const bName = getLocalizedBuildingName(lang, nearby.building.buildingType, nearby.building.nameIndex);
-      nearbyInteractPrompt = formatTemplate(t.hud.enterBuildingPrompt, { name: bName });
+      nearbyInteractKind = 'building_door';
     } else if (nearby?.type === 'ruin') {
       const kCount = save.keys[nearby.ruin.ruinType] ?? 0;
-      const ruinName = getLocalizedRuinName(lang, nearby.ruin.ruinType, getRuinNameIndex(nearby.ruin));
-      const keyName = t.enums.keys[nearby.ruin.ruinType] ?? nearby.ruin.ruinType;
-      nearbyInteractPrompt =
-        kCount > 0
-          ? formatTemplate(t.hud.unlockPrompt, { name: ruinName, key: keyName })
-          : formatTemplate(t.hud.lockedPrompt, { key: keyName });
+      nearbyInteractKind = kCount > 0 ? 'ruin_unlock' : 'ruin_locked';
+      nearbyInteractMeta = { keyType: nearby.ruin.ruinType };
     } else if (nearby?.type === 'event') {
       const ev = nearby.event;
+      nearbyInteractKind = ev.type;
       if (ev.type === 'supply_drop') {
-        nearbyInteractPrompt = formatTemplate(t.hud.interactSupplyDrop, { sec: Math.round(SUPPLY_HOLD_DURATION_SEC) });
-      } else if (ev.type === 'ambush') {
-        nearbyInteractPrompt = t.hud.interactAmbush;
-      } else if (ev.type === 'survivor_rescue') {
-        nearbyInteractPrompt = t.hud.interactRescue;
+        nearbyInteractMeta = { sec: Math.round(SUPPLY_HOLD_DURATION_SEC) };
       } else if (ev.type === 'equipment_warehouse') {
         const wh = this.warehouseStates.get(ev.id);
         const opened = wh ? wh.caches.filter((c) => c.opened).length : 0;
         const total = wh ? wh.caches.length : 3;
-        nearbyInteractPrompt = formatTemplate(t.hud.interactWarehouse, { opened, total });
-      } else {
-        const evTitle = t.catalog.eventTitles[ev.type] ?? ev.title;
-        nearbyInteractPrompt = formatTemplate(t.hud.securePrompt, { title: evTitle });
+        nearbyInteractMeta = { opened, total };
       }
     }
 
@@ -3259,6 +3268,9 @@ export class PhaserGameScene extends Phaser.Scene {
       : null;
 
     const envProfile = getEnvironmentProfile(this.currentEnvironment);
+    const activeEventInfo = this.getActiveEventHudInfo();
+    const minimapRange = Math.max(this.stats.detectionRange * 1.5, 1150);
+
     const hud: HudSnapshot = {
       health: Math.max(0, Math.round(this.playerHealth)),
       maxHealth: this.stats.maxHealth,
@@ -3294,8 +3306,11 @@ export class PhaserGameScene extends Phaser.Scene {
       compassAngleRad,
       compassLabel: boss ? t.hud.boss : t.hud.objective,
       compassDistancePx,
-      nearbyInteractPrompt,
-      activeEventText: this.formatActiveEventHudText(lang),
+      nearbyInteractPrompt: nearbyInteractKind,
+      nearbyInteractKind,
+      nearbyInteractMeta,
+      activeEventText: null,
+      activeEventInfo,
       insideBuilding,
       minimap: {
         playerX: this.activeInterior ? this.activeInterior.exteriorReturnX : this.playerSprite.x,
@@ -3304,7 +3319,7 @@ export class PhaserGameScene extends Phaser.Scene {
         objectiveX: objX,
         objectiveY: objY,
         enemies: this.enemies
-          .filter((e) => e.alive && Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, e.sprite.x, e.sprite.y) < this.stats.detectionRange * 1.4)
+          .filter((e) => e.alive && Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, e.sprite.x, e.sprite.y) < minimapRange)
           .map((e) => ({
             x: e.sprite.x,
             y: e.sprite.y,

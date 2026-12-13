@@ -95,27 +95,45 @@ export function generateChunk(
   // Safe spawn clearing around active level start chunk
   const isOriginChunk = cx === spawnChunk.cx && cy === spawnChunk.cy;
 
-  // Generate 5-9 well-spaced obstacles using a 3x3 subgrid so paths never choke or overlap
+  // Generate well-spaced obstacles using a 3x3 subgrid with enforced clearance so maps stay open & navigable
   const obstacles: ObstacleRect[] = [];
   const cellSize = CHUNK_SIZE / 3; // 256px cells
   const variantObstacleMod =
     layoutVariant === 'corridor_gauntlet'
-      ? 0.14
+      ? 0.05
       : layoutVariant === 'open_frontier'
-        ? -0.14
-        : 0.04;
+        ? -0.08
+        : layoutVariant === 'outpost_cluster'
+          ? -0.04
+          : -0.02;
 
   for (let gx = 0; gx < 3; gx++) {
     for (let gy = 0; gy < 3; gy++) {
       // Leave center cell of origin chunk clear for player spawn
       if (isOriginChunk && gx === 1 && gy === 1) continue;
+      // Corridor gauntlet keeps a clean central tactical lane open
+      if (layoutVariant === 'corridor_gauntlet' && gx === 1 && gy !== 1) continue;
 
-      const baseChance = biome === 'desert' ? 0.42 : biome === 'forest' ? 0.68 : 0.62;
-      const spawnChance = Math.max(0.24, Math.min(0.84, baseChance + variantObstacleMod));
+      const baseChance =
+        biome === 'desert'
+          ? 0.22
+          : biome === 'forest'
+            ? 0.34
+            : biome === 'industrial'
+              ? 0.30
+              : 0.28;
+      const spawnChance = Math.max(0.14, Math.min(0.42, baseChance + variantObstacleMod));
       if (rng() > spawnChance) continue;
 
-      const centerX = worldX + gx * cellSize + cellSize * (0.28 + rng() * 0.44);
+      const centerX =
+        layoutVariant === 'corridor_gauntlet'
+          ? worldX + gx * cellSize + cellSize * (gx === 0 ? 0.35 + rng() * 0.25 : 0.40 + rng() * 0.25)
+          : worldX + gx * cellSize + cellSize * (0.28 + rng() * 0.44);
       const centerY = worldY + gy * cellSize + cellSize * (0.28 + rng() * 0.44);
+
+      // Enforce generous spacing between obstacles so combat corridors remain unobstructed
+      const tooClose = obstacles.some((o) => Math.hypot(o.x - centerX, o.y - centerY) < 138);
+      if (tooClose) continue;
 
       let kind: ObstacleRect['kind'] = 'crate';
       let w = 64;
@@ -129,28 +147,30 @@ export function generateChunk(
         h = kind === 'tree' ? 62 : 48;
         tint = kind === 'tree' ? 0x2d4a2b : 0x57534e;
       } else if (biome === 'city') {
-        kind = rng() < 0.58 ? 'ruin_wall' : 'barrier';
-        w = kind === 'ruin_wall' ? 96 : 74;
-        h = kind === 'ruin_wall' ? 42 : 34;
+        const wallRate = layoutVariant === 'ruin_sector' ? 0.34 : 0.22;
+        const rRoll = rng();
+        kind = rRoll < wallRate ? 'ruin_wall' : rRoll < 0.74 ? 'barrier' : 'crate';
+        w = kind === 'ruin_wall' ? 92 : kind === 'barrier' ? 74 : 58;
+        h = kind === 'ruin_wall' ? 40 : kind === 'barrier' ? 34 : 58;
         tint = 0x52525b;
       } else if (biome === 'base') {
-        kind = rng() < 0.5 ? 'warehouse' : 'barrier';
+        kind = rng() < 0.45 ? 'warehouse' : 'barrier';
         w = kind === 'warehouse' ? 102 : 70;
         h = kind === 'warehouse' ? 68 : 32;
         tint = 0x4b5542;
       } else if (biome === 'industrial') {
-        kind = rng() < 0.55 ? 'tank' : 'crate';
+        kind = rng() < 0.52 ? 'tank' : 'crate';
         w = kind === 'tank' ? 84 : 58;
         h = kind === 'tank' ? 84 : 58;
         tint = 0x78716c;
       } else if (biome === 'desert') {
-        kind = rng() < 0.65 ? 'rock' : 'barrier';
+        kind = rng() < 0.7 ? 'rock' : 'barrier';
         w = 68;
         h = 52;
         tint = 0xa16207;
       } else {
         // restricted
-        kind = rng() < 0.5 ? 'barrier' : 'tank';
+        kind = rng() < 0.55 ? 'barrier' : 'tank';
         w = 80;
         h = 52;
         tint = 0x3f3f46;
@@ -169,28 +189,33 @@ export function generateChunk(
     }
   }
 
-  // Deterministic Hidden Ruin (~16% base, boosted in ruin_sector, guaranteed adjacent to spawn)
+  // Sparse Hidden Ruins (~4% base, ~8% in ruin_sector, spaced on staggered grid, 1 early ruin)
   let ruin: RuinData | null = null;
   const relX = cx - spawnChunk.cx;
   const relY = cy - spawnChunk.cy;
-  const guaranteedEarlyRuin = (relX === 1 && relY === 0) || (relX === -1 && relY === 1);
-  const ruinChance = layoutVariant === 'ruin_sector' ? 0.28 : 0.16;
-  if (!isOriginChunk && !(relX === 0 && relY === -1) && (guaranteedEarlyRuin || rng() < ruinChance)) {
+  const guaranteedEarlyRuin = relX === 2 && relY === 0;
+  const spacedGridAllowed = Math.abs(relX + relY) % 2 === 1;
+  const ruinChance = layoutVariant === 'ruin_sector' ? 0.08 : 0.04;
+  if (
+    !isOriginChunk &&
+    !(relX === 0 && relY === -1) &&
+    (guaranteedEarlyRuin || (spacedGridAllowed && rng() < ruinChance))
+  ) {
     const ruinTypes: KeyType[] =
       biome === 'restricted'
         ? ['classified', 'vault']
         : biome === 'base' || biome === 'industrial'
           ? ['weapon_storage', 'vault']
           : ['shelter', 'weapon_storage'];
-    const ruinType = relX === 1 && relY === 0 ? 'shelter' : ruinTypes[Math.floor(rng() * ruinTypes.length)];
+    const ruinType = guaranteedEarlyRuin ? 'shelter' : ruinTypes[Math.floor(rng() * ruinTypes.length)];
     const names = RUIN_NAMES[ruinType];
     const ruinId = `ruin_${seed}_${cx}_${cy}`;
     const rx = worldX + CHUNK_SIZE * 0.5;
     const ry = worldY + CHUNK_SIZE * 0.5;
 
-    // Clear nearby obstacles so ruin entrance is never blocked
+    // Clear nearby obstacles so ruin entrance has generous breathing room
     for (let i = obstacles.length - 1; i >= 0; i--) {
-      if (Math.hypot(obstacles[i].x - rx, obstacles[i].y - ry) < 130) {
+      if (Math.hypot(obstacles[i].x - rx, obstacles[i].y - ry) < 165) {
         obstacles.splice(i, 1);
       }
     }
@@ -209,15 +234,15 @@ export function generateChunk(
     };
   }
 
-  // Optional Dynamic World Event (~22% of non-origin chunks without a ruin or guaranteed building)
+  // Optional Dynamic World Event (~16% of non-origin chunks without a ruin or guaranteed building)
   let event: WorldEventData | null = null;
-  if (!isOriginChunk && !ruin && !(relX === 0 && relY === -1) && rng() < 0.22) {
+  if (!isOriginChunk && !ruin && !(relX === 0 && relY === -1) && rng() < 0.16) {
     const types: WorldEventData['type'][] = ['supply_drop', 'ambush', 'survivor_rescue', 'equipment_warehouse'];
     const type = types[Math.floor(rng() * types.length)];
     const ex = worldX + CHUNK_SIZE * (0.3 + rng() * 0.4);
     const ey = worldY + CHUNK_SIZE * (0.3 + rng() * 0.4);
     for (let i = obstacles.length - 1; i >= 0; i--) {
-      if (Math.hypot(obstacles[i].x - ex, obstacles[i].y - ey) < 95) {
+      if (Math.hypot(obstacles[i].x - ex, obstacles[i].y - ey) < 115) {
         obstacles.splice(i, 1);
       }
     }
@@ -238,10 +263,10 @@ export function generateChunk(
         };
   }
 
-  // Enterable Sci-Fi Building (guaranteed nearby north of spawn & boosted in outpost_cluster)
+  // Enterable Sci-Fi Building (guaranteed nearby north of spawn & balanced in outpost_cluster)
   let building: BuildingData | null = null;
   const guaranteedEarlyBuilding = relX === 0 && relY === -1;
-  const buildingChance = layoutVariant === 'outpost_cluster' ? 0.34 : 0.22;
+  const buildingChance = layoutVariant === 'outpost_cluster' ? 0.25 : 0.14;
   if (!isOriginChunk && !ruin && !event && (guaranteedEarlyBuilding || rng() < buildingChance)) {
     const bTypes: BuildingType[] =
       biome === 'restricted' || biome === 'industrial'

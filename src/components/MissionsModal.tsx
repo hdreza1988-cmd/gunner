@@ -40,8 +40,8 @@ export function MissionsModal({ save, onClose, embedded = false, onClaimMission 
       dir={t.meta.dir}
       className={
         embedded
-          ? 'w-full h-full bg-[#101d36]/94 border-2 border-emerald-400/45 rounded-xl flex flex-col overflow-hidden shadow-xl'
-          : 'w-full max-w-4xl max-h-[94dvh] bg-[#101d36] border-2 border-emerald-400/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
+          ? 'w-full h-full scifi-panel border-2 border-emerald-400/45 rounded-xl flex flex-col overflow-hidden'
+          : 'w-full max-w-4xl max-h-[94dvh] scifi-panel border-2 border-emerald-400/50 rounded-xl flex flex-col overflow-hidden'
       }
     >
       <div className="px-3 sm:px-5 py-2 sm:py-3 border-b-2 border-cyan-500/25 flex items-center justify-between shrink-0">
@@ -100,7 +100,7 @@ export function MissionsModal({ save, onClose, embedded = false, onClaimMission 
             const title = mLoc?.title ?? m.title;
             const desc = mLoc ? formatTemplate(mLoc.desc, { target: m.target }) : m.description;
             return (
-              <div key={m.id} className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div key={m.id} className="scifi-card border-2 border-cyan-500/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-2 flex-1">
                   <div className="flex items-center gap-2">
                     <Target className="w-4 h-4 text-emerald-400 shrink-0" />

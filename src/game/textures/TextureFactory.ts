@@ -272,6 +272,77 @@ export function ensureBaseTextures(scene: Phaser.Scene) {
     c.refresh();
   }
 
+  // World-space icon badges (zero floating world text)
+  if (!texManager.exists('tex_badge_building')) {
+    const c = scene.textures.createCanvas('tex_badge_building', 36, 36)!;
+    const ctx = c.getContext();
+    ctx.fillStyle = 'rgba(8, 14, 28, 0.88)';
+    ctx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(18, 18, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(10, 13, 16, 13);
+    ctx.fillStyle = '#081020';
+    ctx.fillRect(15, 19, 6, 7);
+    ctx.beginPath();
+    ctx.moveTo(8, 14);
+    ctx.lineTo(18, 7);
+    ctx.lineTo(28, 14);
+    ctx.closePath();
+    ctx.fillStyle = '#67e8f9';
+    ctx.fill();
+    c.refresh();
+  }
+
+  if (!texManager.exists('tex_badge_building_cleared')) {
+    const c = scene.textures.createCanvas('tex_badge_building_cleared', 36, 36)!;
+    const ctx = c.getContext();
+    ctx.fillStyle = 'rgba(6, 78, 59, 0.9)';
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(18, 18, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#6ee7b7';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(11, 18.5);
+    ctx.lineTo(16, 23.5);
+    ctx.lineTo(25.5, 13);
+    ctx.stroke();
+    c.refresh();
+  }
+
+  if (!texManager.exists('tex_badge_exit')) {
+    const c = scene.textures.createCanvas('tex_badge_exit', 36, 36)!;
+    const ctx = c.getContext();
+    ctx.fillStyle = 'rgba(6, 78, 59, 0.9)';
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(18, 18, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#6ee7b7';
+    ctx.beginPath();
+    ctx.moveTo(18, 27);
+    ctx.lineTo(10, 17);
+    ctx.lineTo(15, 17);
+    ctx.lineTo(15, 9);
+    ctx.lineTo(21, 9);
+    ctx.lineTo(21, 17);
+    ctx.lineTo(26, 17);
+    ctx.closePath();
+    ctx.fill();
+    c.refresh();
+  }
+
   // Safe emergency fallback textures ONLY if PNG asset failed to preload
   const biomes: BiomeType[] = ['forest', 'city', 'base', 'industrial', 'desert', 'restricted'];
   for (const biome of biomes) {
@@ -331,7 +402,7 @@ export function ensureBaseTextures(scene: Phaser.Scene) {
   Object.values(ENEMIES_CATALOG).forEach((cfg) => {
     const k = `sheet_enemy_${cfg.id}`;
     if (!texManager.exists(k)) {
-      const fSize = cfg.isBoss ? 192 : 128;
+      const fSize = cfg.isBoss ? 224 : 144;
       const c = scene.textures.createCanvas(k, fSize * 6, fSize * 4)!;
       const ctx = c.getContext();
       ctx.fillStyle = '#475569';

@@ -14,14 +14,25 @@ import {
 import { SUPPORTED_LANGUAGES, TRANSLATION_BUNDLES } from '../src/i18n';
 import { computeAdaptiveZoom } from '../src/systems/cameraMath';
 import {
+  computeObstacleAvoidanceAngle,
+  computePursuitSpeedMultiplier,
+  findRelocationNearPlayer,
+  shouldEnemyPursuePlayer,
+} from '../src/systems/enemyAI';
+import {
   ENVIRONMENT_PROFILES,
   SEASON_ENVIRONMENTS,
+  getSeasonalBuildingKey,
+  getSeasonalGroundKey,
+  getSeasonalObstacleKey,
   selectNextWaveEnvironment,
 } from '../src/systems/environmentSystem';
 import { createInitialSaveData, migrateSaveData } from '../src/systems/persistence';
 import { MAX_INVENTORY_SLOTS, applyImmediateLoot, hasInventoryCapacity } from '../src/systems/rewardSettlement';
+import { isTransientFirestoreError, reconcileCloudAndLocalSave } from '../src/systems/saveReconciliation';
 import { hasCompletedTutorial, markTutorialCompleted } from '../src/systems/tutorialSystem';
-import { SeasonEnvironmentType } from '../src/types/game';
+import { generateChunk } from '../src/systems/worldGenerator';
+import { BiomeType, SeasonEnvironmentType } from '../src/types/game';
 
 function collectKeys(obj: unknown, prefix = ''): string[] {
   if (typeof obj !== 'object' || obj === null) return [prefix];
@@ -265,3 +276,180 @@ test('CombatHUD enforces Health Bar numeric-only display without HP label and ed
   assert.match(mapSrc, /CAMPAIGN_REGIONS\.map/);
   assert.match(mapSrc, /isStageUnlocked/);
 });
+
+test('reconcileCloudAndLocalSave preserves higher progression and never lets fresh guest data clobber UID saves', () => {
+  const guest = createInitialSaveData();
+  const cloud = {
+    ...createInitialSaveData(),
+    callsign: 'ApexXeno',
+    highestCompletedStage: 14,
+    competitiveScore: 42500,
+    openedRuins: ['ruin_1', 'ruin_2'],
+    ownedWeapons: {
+      ...createInitialSaveData().ownedWeapons,
+      vx9_vector: {
+        weaponId: 'vx9_vector',
+        level: 4,
+        upgrades: { damage: 3, fireRate: 2, reloadSpeed: 1, magazine: 1, accuracy: 0, special: 0 },
+      },
+    },
+    records: {
+      ...createInitialSaveData().records,
+      totalKills: 980,
+      totalStagesCompleted: 18,
+    },
+    updatedAt: 1000,
+  };
+
+  // Fresh guest vs existing cloud -> must preserve cloud without overwriting
+  const res1 = reconcileCloudAndLocalSave(cloud, null, guest, 'GuestUser');
+  assert.equal(res1.resolved.callsign, 'ApexXeno');
+  assert.equal(res1.resolved.highestCompletedStage, 14);
+  assert.equal(res1.resolved.competitiveScore, 42500);
+  assert.equal(res1.shouldUploadToCloud, false);
+
+  // Offline local UID save ahead of cloud -> merges union and flags upload
+  const newerLocalUid = {
+    ...cloud,
+    highestCompletedStage: 16,
+    competitiveScore: 51000,
+    openedRuins: ['ruin_2', 'ruin_3'],
+    records: {
+      ...cloud.records,
+      totalKills: 1200,
+      totalStagesCompleted: 20,
+    },
+    updatedAt: 2000,
+  };
+  const res2 = reconcileCloudAndLocalSave(cloud, newerLocalUid, guest, 'ApexXeno');
+  assert.equal(res2.resolved.highestCompletedStage, 16);
+  assert.equal(res2.resolved.competitiveScore, 51000);
+  assert.deepEqual(res2.resolved.openedRuins.sort(), ['ruin_1', 'ruin_2', 'ruin_3']);
+  assert.ok(res2.resolved.ownedWeapons.vx9_vector);
+  assert.equal(res2.shouldUploadToCloud, true);
+
+  // Cloud ahead of local UID -> still preserves higher cloud stage/score and merges distinct discoveries
+  const olderLocalUid = {
+    ...cloud,
+    highestCompletedStage: 10,
+    competitiveScore: 20000,
+    openedRuins: ['ruin_local_only'],
+    updatedAt: 500,
+  };
+  const res3 = reconcileCloudAndLocalSave(cloud, olderLocalUid, guest, 'ApexXeno');
+  assert.equal(res3.resolved.highestCompletedStage, 14);
+  assert.equal(res3.resolved.competitiveScore, 42500);
+  assert.ok(res3.resolved.openedRuins.includes('ruin_local_only'));
+  assert.equal(res3.shouldUploadToCloud, false);
+});
+
+test('isTransientFirestoreError classifies offline and unavailable errors accurately', () => {
+  assert.equal(isTransientFirestoreError(new Error('Failed to get document because the client is offline.')), true);
+  assert.equal(isTransientFirestoreError(Object.assign(new Error('unavailable'), { code: 'unavailable' })), true);
+  assert.equal(isTransientFirestoreError(new Error('network-request-failed timeout')), true);
+  assert.equal(isTransientFirestoreError(new Error('permission-denied: Missing or insufficient permissions')), false);
+});
+
+test('seasonal texture keys produce unique ground, obstacle, and building keys across all 6 seasons', () => {
+  const groundKeys = new Set(SEASON_ENVIRONMENTS.map((s) => getSeasonalGroundKey('forest', s)));
+  const treeKeys = new Set(SEASON_ENVIRONMENTS.map((s) => getSeasonalObstacleKey('tree', s)));
+  const rockKeys = new Set(SEASON_ENVIRONMENTS.map((s) => getSeasonalObstacleKey('rock', s)));
+  const buildingKeys = new Set(SEASON_ENVIRONMENTS.map((s) => getSeasonalBuildingKey('closed', s)));
+
+  assert.equal(groundKeys.size, 6);
+  assert.equal(treeKeys.size, 6);
+  assert.equal(rockKeys.size, 6);
+  assert.equal(buildingKeys.size, 6);
+  assert.notEqual(getSeasonalBuildingKey('closed', 'winter_snow'), getSeasonalBuildingKey('open', 'winter_snow'));
+});
+
+test('worldGenerator keeps ruins sparse and preserves open movement spacing across biomes', () => {
+  const biomes: BiomeType[] = ['forest', 'city', 'base', 'industrial', 'desert', 'restricted'];
+  for (const biome of biomes) {
+    let ruinCount = 0;
+    let ruinWallCount = 0;
+    let totalObstacles = 0;
+    for (let cx = -3; cx <= 3; cx++) {
+      for (let cy = -3; cy <= 3; cy++) {
+        const chunk = generateChunk(123456, cx, cy, biome, new Set(), new Set(), new Set(), new Set());
+        if (chunk.ruin) ruinCount++;
+        totalObstacles += chunk.obstacles.length;
+        ruinWallCount += chunk.obstacles.filter((o) => o.kind === 'ruin_wall').length;
+      }
+    }
+    // 49 chunks checked: ruins must stay sparse (<= 6 total) and ruin walls minimal
+    assert.ok(ruinCount <= 6, `Expected <= 6 ruins across 49 chunks in ${biome}, got ${ruinCount}`);
+    assert.ok(ruinWallCount <= 28, `Expected <= 28 ruin_wall obstacles across 49 chunks in ${biome}, got ${ruinWallCount}`);
+    assert.ok(totalObstacles / 49 <= 4.5, `Expected average <= 4.5 obstacles per chunk in ${biome}`);
+  }
+});
+
+test('enemyAI maintains global player pursuit far from origin and steers cleanly around obstacles', () => {
+  // Even 4500px away from player in dense fog, mission enemies, bosses, ambushers, and alerted foes never drop pursuit
+  assert.equal(
+    shouldEnemyPursuePlayer({
+      isMissionEnemy: true,
+      isBoss: false,
+      hasAmbushEvent: false,
+      alreadyAlerted: false,
+      distanceToPlayer: 4500,
+      effectiveDetectRange: 200,
+    }),
+    true
+  );
+  assert.equal(
+    shouldEnemyPursuePlayer({
+      isMissionEnemy: false,
+      isBoss: false,
+      hasAmbushEvent: false,
+      alreadyAlerted: true,
+      distanceToPlayer: 3200,
+      effectiveDetectRange: 180,
+    }),
+    true
+  );
+  assert.ok(computePursuitSpeedMultiplier(1500, false) > 1.3);
+
+  // Obstacle directly ahead (East at angle 0): avoidance must steer around it
+  const blockingObs = [
+    { id: 'obs_rock_1', x: 52, y: 0, w: 50, h: 60, kind: 'rock' as const, blocksBullets: true, tint: 0x334155 },
+  ];
+  const steered = computeObstacleAvoidanceAngle(0, 0, 0, 18, blockingObs, 1);
+  assert.notEqual(steered, 0);
+
+  // Relocation avoids placing enemy inside obstacle bounds
+  const reloc = findRelocationNearPlayer(
+    0,
+    0,
+    0,
+    18,
+    [{ id: 'obs_wh_1', x: 680, y: 0, w: 120, h: 120, kind: 'warehouse' as const, blocksBullets: true, tint: 0x334155 }],
+    680
+  );
+  assert.ok(Math.hypot(reloc.x - 680, reloc.y - 0) > 40);
+});
+
+test('TitleScreen, CombatHUD, MobileControls, and PhaserGameScene enforce icon-only labels without world text', () => {
+  const titleSrc = fs.readFileSync(path.resolve('src/components/TitleScreen.tsx'), 'utf8');
+  assert.match(titleSrc, /SciFiEmblem/);
+  assert.doesNotMatch(titleSrc, /t\.title\.tagline/);
+  assert.doesNotMatch(titleSrc, /t\.title\.controlsHint/);
+  assert.doesNotMatch(titleSrc, /t\.common\.appTitle/);
+
+  const hudSrc = fs.readFileSync(path.resolve('src/components/CombatHUD.tsx'), 'utf8');
+  assert.match(hudSrc, /SciFiWeaponIcon/);
+  assert.match(hudSrc, /SciFiAbilityIcon/);
+  assert.doesNotMatch(hudSrc, />\s*\{t\.tutorials\[activeTutorial\]\}\s*</);
+  assert.doesNotMatch(hudSrc, /t\.common\.ready/);
+  assert.doesNotMatch(hudSrc, /hud\.bossName/);
+
+  const mobileSrc = fs.readFileSync(path.resolve('src/components/MobileControls.tsx'), 'utf8');
+  assert.doesNotMatch(mobileSrc, />\s*\{t\.hud\.fireLabel\}\s*</);
+
+  const sceneSrc = fs.readFileSync(path.resolve('src/game/PhaserGameScene.ts'), 'utf8');
+  assert.doesNotMatch(sceneSrc, /this\.add\.text\(/);
+  assert.match(sceneSrc, /shouldEnemyPursuePlayer/);
+  assert.match(sceneSrc, /computeObstacleAvoidanceAngle/);
+});
+
+

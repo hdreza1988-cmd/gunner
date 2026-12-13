@@ -122,8 +122,8 @@ export function OnlineModal({
       dir={t.meta.dir}
       className={
         embedded
-          ? 'w-full h-full bg-[#101d36]/94 border-2 border-cyan-500/45 rounded-xl flex flex-col overflow-hidden shadow-xl'
-          : 'w-full max-w-4xl max-h-[94dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
+          ? 'w-full h-full scifi-panel border-2 border-cyan-500/45 rounded-xl flex flex-col overflow-hidden'
+          : 'w-full max-w-4xl max-h-[94dvh] scifi-panel border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden'
       }
     >
       {/* Header */}
@@ -203,7 +203,7 @@ export function OnlineModal({
       {/* Ranking Table + Player's Own Rank Strip */}
       <div className="flex-1 min-h-0 overflow-y-auto tactical-scroll p-3 sm:p-4 text-xs space-y-3">
         {/* Player's Own Rank Summary Inside Each Ranking Tab */}
-        <div className="bg-[#091326] border-2 border-cyan-400/55 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="scifi-card border-2 border-cyan-400/55 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src={getAvatarOption(save.avatarId).src}
@@ -344,7 +344,7 @@ export function OnlineModal({
           onClick={() => setSelectedPlayer(null)}
         >
           <div
-            className="w-full max-w-md bg-[#101d36] border-2 border-cyan-400/75 rounded-xl overflow-hidden shadow-2xl"
+            className="w-full max-w-md scifi-panel border-2 border-cyan-400/75 rounded-xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-cyan-500/25 flex items-center justify-between gap-3">

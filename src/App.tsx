@@ -23,6 +23,7 @@ import { PhaserHost } from './game/PhaserHost';
 import { applyDocumentLocale, detectDeviceLanguage, getTranslations } from './i18n';
 import { audioSystem } from './systems/audioSystem';
 import {
+  handleGoogleRedirectResult,
   loadOrInitializeCloudProfile,
   sanitizeAvatarId,
   sanitizeCallsign,
@@ -31,7 +32,7 @@ import {
   syncPlayerAndLeaderboard,
 } from './systems/cloudSync';
 import { isMobileLikeViewport, tryEnterImmersiveFullscreen } from './systems/orientation';
-import { loadSaveData, persistSaveData, resetSaveData } from './systems/persistence';
+import { loadSaveData, persistSaveData, readExistingSaveData, resetSaveData } from './systems/persistence';
 import { applyImmediateLoot, incrementSaveMissions, settleStageCompletion } from './systems/rewardSettlement';
 import { markTutorialCompleted } from './systems/tutorialSystem';
 import {
@@ -103,6 +104,7 @@ export default function App() {
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const authUidRef = useRef<string | null>(null);
+  const resolvedUidRef = useRef<string | null>(null);
   const syncTimerRef = useRef<number | null>(null);
   const lastSyncedFingerprintRef = useRef<string>('');
 
@@ -121,15 +123,41 @@ export default function App() {
     applyDocumentLocale(initialLang);
 
     (async () => {
-      const guestLoaded = await loadSaveData(null);
-      if (cancelled) return;
-      saveRef.current = guestLoaded;
-      setSave(guestLoaded);
-      setSelectedStage(guestLoaded.currentStage);
-      audioSystem.updateSettings(guestLoaded.settings);
-      applyDocumentLocale(guestLoaded.settings.language);
+      try {
+        await handleGoogleRedirectResult();
+      } catch (err) {
+        if (!cancelled) {
+          setCloudError(err instanceof Error ? err.message : String(err));
+        }
+      }
 
-      let prevUid: string | null = null;
+      if (typeof auth.authStateReady === 'function') {
+        try {
+          await auth.authStateReady();
+        } catch {
+          // Proceed cleanly to onAuthStateChanged if authStateReady rejects
+        }
+      }
+
+      const initialUser = auth.currentUser;
+      const bootUid = initialUser?.uid ?? null;
+      const bootSave = bootUid
+        ? (await readExistingSaveData(bootUid)) ?? (await loadSaveData(null))
+        : await loadSaveData(null);
+
+      if (cancelled) return;
+      saveRef.current = bootSave;
+      setSave(bootSave);
+      setSelectedStage(bootSave.currentStage);
+      audioSystem.updateSettings(bootSave.settings);
+      applyDocumentLocale(bootSave.settings.language);
+
+      let prevUid: string | null = bootUid;
+      if (initialUser) {
+        setAuthUser(initialUser);
+        authUidRef.current = initialUser.uid;
+      }
+
       unsubscribe = onAuthStateChanged(auth, async (user) => {
         if (cancelled) return;
         setAuthUser(user);
@@ -137,11 +165,17 @@ export default function App() {
         authUidRef.current = nextUid;
 
         if (user) {
+          // Do not mark resolvedUidRef until cloud/UID reconciliation succeeds, preventing guest clobbering
+          if (resolvedUidRef.current !== nextUid) {
+            resolvedUidRef.current = null;
+          }
           setCloudSyncing(true);
           setCloudError(null);
           try {
-            const loaded = await loadOrInitializeCloudProfile(user, prevUid === null ? saveRef.current : null);
+            const guestBaseline = prevUid === null ? saveRef.current : null;
+            const loaded = await loadOrInitializeCloudProfile(user, guestBaseline);
             if (cancelled) return;
+            resolvedUidRef.current = nextUid;
             saveRef.current = loaded;
             setSave(loaded);
             setSelectedStage(loaded.currentStage);
@@ -150,12 +184,22 @@ export default function App() {
             lastSyncedFingerprintRef.current = buildSyncFingerprint(loaded);
           } catch (err) {
             if (!cancelled) {
+              const fallbackUidSave = await readExistingSaveData(nextUid);
+              if (fallbackUidSave) {
+                resolvedUidRef.current = nextUid;
+                saveRef.current = fallbackUidSave;
+                setSave(fallbackUidSave);
+                setSelectedStage(fallbackUidSave.currentStage);
+                audioSystem.updateSettings(fallbackUidSave.settings);
+                applyDocumentLocale(fallbackUidSave.settings.language);
+              }
               setCloudError(err instanceof Error ? err.message : String(err));
             }
           } finally {
             if (!cancelled) setCloudSyncing(false);
           }
         } else if (prevUid !== null) {
+          resolvedUidRef.current = null;
           const guestSave = await loadSaveData(null);
           if (cancelled) return;
           saveRef.current = guestSave;
@@ -206,7 +250,7 @@ export default function App() {
 
   const flushCloudSync = useCallback(async (nextSave: SaveData) => {
     const activeUser = auth.currentUser;
-    if (!activeUser) return;
+    if (!activeUser || resolvedUidRef.current !== activeUser.uid) return;
     if (syncTimerRef.current) {
       window.clearTimeout(syncTimerRef.current);
       syncTimerRef.current = null;
@@ -229,16 +273,23 @@ export default function App() {
       const next = updater(prev);
       saveRef.current = next;
       audioSystem.updateSettings(next.settings);
-      persistSaveData(next, authUidRef.current).catch(() => {});
 
-      if (authUidRef.current && auth.currentUser) {
+      const activeUid = authUidRef.current;
+      const resolvedUid = resolvedUidRef.current;
+      // Only write under a Firebase UID once that UID's cloud/local profile has cleanly reconciled
+      const persistTargetUid = activeUid && resolvedUid === activeUid ? activeUid : activeUid ? undefined : null;
+      if (persistTargetUid !== undefined) {
+        persistSaveData(next, persistTargetUid).catch(() => {});
+      }
+
+      if (activeUid && resolvedUid === activeUid && auth.currentUser) {
         const fp = buildSyncFingerprint(next);
         if (fp !== lastSyncedFingerprintRef.current) {
           if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
           syncTimerRef.current = window.setTimeout(() => {
             const activeUser = auth.currentUser;
             const latest = saveRef.current;
-            if (!activeUser || !latest) return;
+            if (!activeUser || !latest || resolvedUidRef.current !== activeUser.uid) return;
             lastSyncedFingerprintRef.current = buildSyncFingerprint(latest);
             setCloudSyncing(true);
             syncPlayerAndLeaderboard(activeUser, latest)
@@ -736,7 +787,7 @@ export default function App() {
           {/* Pause Overlay */}
           {screen === 'PAUSED' && !activePanel && (
             <div className="fixed inset-0 z-30 bg-[#050a14]/80 flex items-center justify-center p-4 safe-area-overlay">
-              <div className="w-full max-w-sm bg-[#101d36] border-2 border-cyan-500/50 rounded-xl p-6 space-y-4 shadow-2xl">
+              <div className="w-full max-w-sm scifi-panel scifi-chamfer border-2 border-cyan-500/55 rounded-xl p-6 space-y-4">
                 <h2 className="font-display text-2xl font-bold text-cyan-300 text-center">{t.pause.title}</h2>
                 <div className="space-y-2.5">
                   <button

@@ -150,8 +150,8 @@ export function ArmoryModal({
       dir={t.meta.dir}
       className={
         embedded
-          ? 'w-full h-full bg-[#101d36]/94 border-2 border-cyan-500/45 rounded-xl flex flex-col overflow-hidden shadow-xl'
-          : 'w-full max-w-6xl h-[94dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
+          ? 'w-full h-full scifi-panel border-2 border-cyan-500/45 rounded-xl flex flex-col overflow-hidden'
+          : 'w-full max-w-6xl h-[94dvh] scifi-panel border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden'
       }
     >
       {/* Header */}
@@ -217,7 +217,7 @@ export function ArmoryModal({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* Left: Equipped 5 Slots + Effective Stats + Active Sets */}
               <div className="lg:col-span-5 space-y-4">
-                <div className="bg-[#091326] border-2 border-cyan-500/35 rounded-xl p-4 space-y-3">
+                <div className="scifi-card border-2 border-cyan-500/35 rounded-xl p-4 space-y-3">
                   <div className="flex items-center gap-3 pb-3 border-b border-cyan-500/20">
                     <img
                       src={getAvatarOption(save.avatarId).src}
@@ -290,7 +290,7 @@ export function ArmoryModal({
                 </div>
 
                 {/* Active Set Bonuses */}
-                <div className="bg-[#091326] border-2 border-cyan-500/35 rounded-xl p-4 space-y-2">
+                <div className="scifi-card border-2 border-cyan-500/35 rounded-xl p-4 space-y-2">
                   <div className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
                     <Shield className="w-3.5 h-3.5 text-cyan-400" />
                     <span>{t.armory.activeSets}</span>
@@ -458,7 +458,7 @@ export function ArmoryModal({
                     return (
                       <div
                         key={item.instanceId}
-                        className={`bg-[#091326] border-2 rounded-xl p-3 flex flex-col justify-between gap-2 ${
+                        className={`scifi-card border-2 rounded-xl p-3 flex flex-col justify-between gap-2 ${
                           isEquipped ? 'border-cyan-400/80' : 'border-cyan-500/25'
                         }`}
                       >
@@ -599,7 +599,7 @@ export function ArmoryModal({
                 const iconUrl = WEAPON_ICON_MAP[wId] ?? '/assets/scifi/weapons/plasma_rifle.png';
 
                 return (
-                  <div key={wId} className={`bg-[#091326] border-2 rounded-xl p-4 space-y-3 ${isEquipped ? 'border-cyan-400/85' : 'border-cyan-500/30'}`}>
+                  <div key={wId} className={`scifi-card border-2 rounded-xl p-4 space-y-3 ${isEquipped ? 'border-cyan-400/85' : 'border-cyan-500/30'}`}>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <img
@@ -676,7 +676,7 @@ export function ArmoryModal({
           {tab === 'soldier' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               {/* Permanent Character Upgrades */}
-              <div className="bg-[#091326] border-2 border-cyan-500/35 rounded-xl p-4 space-y-3">
+              <div className="scifi-card border-2 border-cyan-500/35 rounded-xl p-4 space-y-3">
                 <div className="text-sm font-bold text-slate-100">{t.armory.conditioningTitle}</div>
                 <div className="space-y-2">
                   {(Object.keys(CHARACTER_UPGRADE_CONFIG) as CharacterUpgradeKey[]).map((key) => {
@@ -709,7 +709,7 @@ export function ArmoryModal({
               </div>
 
               {/* Special Abilities */}
-              <div className="bg-[#091326] border-2 border-cyan-500/35 rounded-xl p-4 space-y-3">
+              <div className="scifi-card border-2 border-cyan-500/35 rounded-xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-sm font-bold text-slate-100">{t.armory.abilitiesTitle}</div>
                   <div className="text-xs text-cyan-300">

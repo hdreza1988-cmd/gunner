@@ -47,8 +47,8 @@ export function StoreModal({
       dir={t.meta.dir}
       className={
         embedded
-          ? 'w-full h-full bg-[#101d36]/94 border-2 border-cyan-500/45 rounded-xl flex flex-col overflow-hidden shadow-xl'
-          : 'w-full max-w-6xl h-[94dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
+          ? 'w-full h-full scifi-panel border-2 border-cyan-500/45 rounded-xl flex flex-col overflow-hidden'
+          : 'w-full max-w-6xl h-[94dvh] scifi-panel border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden'
       }
     >
       {/* Header */}
@@ -134,7 +134,7 @@ export function StoreModal({
 
           {section === 'packages' && (
             <div className="space-y-4">
-              <div className="bg-[#091326] border-2 border-cyan-500/35 rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-12">
+              <div className="scifi-card border-2 border-cyan-500/35 rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-12">
                 <img
                   src="/assets/scifi/vfx/armory_crate.png"
                   alt="Sci-Fi Supply Pod Crate"
@@ -153,7 +153,7 @@ export function StoreModal({
                   const canAfford = save.gems >= pkg.gemCost;
                   const pLoc = t.catalog.packages[pkg.id];
                   return (
-                    <div key={pkg.id} className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 flex flex-col justify-between gap-4">
+                    <div key={pkg.id} className="scifi-card border-2 border-cyan-500/30 rounded-xl p-4 flex flex-col justify-between gap-4">
                       <div className="space-y-2">
                         <div className="flex items-center justify-between text-xs">
                           <span className="text-cyan-400 font-bold">{pLoc?.category ?? pkg.category}</span>
@@ -200,7 +200,7 @@ export function StoreModal({
                 const wLoc = t.catalog.weapons[w.id];
                 const iconUrl = WEAPON_ICON_MAP[w.id] ?? '/assets/scifi/weapons/plasma_rifle.png';
                 return (
-                  <div key={w.id} className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 flex flex-col justify-between gap-3">
+                  <div key={w.id} className="scifi-card border-2 border-cyan-500/30 rounded-xl p-4 flex flex-col justify-between gap-3">
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -252,7 +252,7 @@ export function StoreModal({
                 const canAfford = save.coins >= tpl.purchaseCostCoins;
                 const eLoc = t.catalog.equipment[tpl.templateId];
                 return (
-                  <div key={tpl.templateId} className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-3.5 flex flex-col justify-between gap-3">
+                  <div key={tpl.templateId} className="scifi-card border-2 border-cyan-500/30 rounded-xl p-3.5 flex flex-col justify-between gap-3">
                     <div>
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-cyan-400 font-bold">{t.enums.slots[tpl.slot]}</span>
@@ -280,7 +280,7 @@ export function StoreModal({
 
           {section === 'special' && (
             <div className="space-y-4">
-              <div className="bg-[#091326] border-2 border-violet-400/40 rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-12">
+              <div className="scifi-card border-2 border-violet-400/40 rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-12">
                 <img
                   src="/assets/scifi/vfx/vault_banner.jpg"
                   alt="Locked underground alien monolith vault"
@@ -303,7 +303,7 @@ export function StoreModal({
                     { key: 'classified', cost: 38 },
                   ] as Array<{ key: KeyType; cost: number }>
                 ).map((entry) => (
-                  <div key={entry.key} className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 flex flex-col justify-between gap-3">
+                  <div key={entry.key} className="scifi-card border-2 border-cyan-500/30 rounded-xl p-4 flex flex-col justify-between gap-3">
                     <div>
                       <div className="flex items-center justify-between">
                         <KeyRound className="w-4 h-4 text-amber-400" />

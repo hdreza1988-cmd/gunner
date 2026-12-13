@@ -242,11 +242,10 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
           opacity: effOpacity,
           transform: `translate(-50%, -50%) scale(${effScale})`,
         }}
-        className="pointer-events-auto fixed w-20 h-20 rounded-full border-2 border-slate-950 bg-cyan-400/90 active:bg-emerald-400 text-slate-950 flex flex-col items-center justify-center shadow-[0_4px_0_#083344] touch-none cursor-pointer"
+        className="pointer-events-auto fixed w-20 h-20 rounded-full border-2 border-slate-950 bg-cyan-400/90 active:bg-emerald-400 text-slate-950 flex items-center justify-center shadow-[0_4px_0_#083344] touch-none cursor-pointer"
         aria-label={t.hud.fireLabel}
       >
-        <Crosshair className="w-6 h-6" />
-        <span className="text-[10px] font-bold tracking-wider">{t.hud.fireLabel}</span>
+        <Crosshair className="w-7 h-7" />
       </button>
     </div>
   );

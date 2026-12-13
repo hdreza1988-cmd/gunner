@@ -212,9 +212,10 @@ export function migrateSaveData(raw: Partial<SaveData>): SaveData {
   return refreshMissionCycles(merged);
 }
 
-export async function loadSaveData(uid?: string | null): Promise<SaveData> {
+export async function readExistingSaveData(uid?: string | null): Promise<SaveData | null> {
   const storeKey = getProfileStorageKey(uid);
   const lsKey = getLocalStorageKey(uid);
+  let idbCandidate: SaveData | null = null;
   try {
     const db = await openDatabase();
     const raw = await new Promise<SaveData | undefined>((resolve, reject) => {
@@ -226,22 +227,38 @@ export async function loadSaveData(uid?: string | null): Promise<SaveData> {
     });
     db.close();
     if (raw && raw.playerId) {
-      return migrateSaveData(raw);
+      idbCandidate = migrateSaveData(raw);
     }
   } catch {
-    // Fallback to localStorage backup if IndexedDB blocked
-    try {
-      const ls = localStorage.getItem(lsKey);
-      if (ls) {
-        const parsed = JSON.parse(ls) as Partial<SaveData>;
-        if (parsed && parsed.playerId) {
-          return migrateSaveData(parsed);
-        }
-      }
-    } catch {
-      // ignore
-    }
+    // IndexedDB unavailable or blocked; fall through to localStorage backup
   }
+
+  let lsCandidate: SaveData | null = null;
+  try {
+    const ls = typeof localStorage !== 'undefined' ? localStorage.getItem(lsKey) : null;
+    if (ls) {
+      const parsed = JSON.parse(ls) as Partial<SaveData>;
+      if (parsed && parsed.playerId) {
+        lsCandidate = migrateSaveData(parsed);
+      }
+    }
+  } catch {
+    // ignore malformed backup
+  }
+
+  if (idbCandidate && lsCandidate) {
+    return (lsCandidate.updatedAt ?? 0) > (idbCandidate.updatedAt ?? 0) &&
+      lsCandidate.highestCompletedStage >= idbCandidate.highestCompletedStage &&
+      lsCandidate.competitiveScore >= idbCandidate.competitiveScore
+      ? lsCandidate
+      : idbCandidate;
+  }
+  return idbCandidate ?? lsCandidate;
+}
+
+export async function loadSaveData(uid?: string | null): Promise<SaveData> {
+  const existing = await readExistingSaveData(uid);
+  if (existing) return existing;
   const fresh = createInitialSaveData();
   await persistSaveData(fresh, uid);
   return fresh;
@@ -252,7 +269,13 @@ export async function persistSaveData(save: SaveData, uid?: string | null): Prom
   const lsKey = getLocalStorageKey(uid);
   const stamped: SaveData = { ...save, updatedAt: Date.now() };
   try {
-    localStorage.setItem(lsKey, JSON.stringify({ settings: stamped.settings, updatedAt: stamped.updatedAt }));
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(lsKey, JSON.stringify(stamped));
+      } catch {
+        localStorage.setItem(lsKey, JSON.stringify({ settings: stamped.settings, updatedAt: stamped.updatedAt }));
+      }
+    }
   } catch {
     // ignore quota
   }
@@ -267,11 +290,7 @@ export async function persistSaveData(save: SaveData, uid?: string | null): Prom
     });
     db.close();
   } catch {
-    try {
-      localStorage.setItem(lsKey, JSON.stringify(stamped));
-    } catch {
-      // ignore
-    }
+    // Fallback already mirrored to localStorage above
   }
 }
 

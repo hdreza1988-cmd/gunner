@@ -34,8 +34,8 @@ export function CampaignMapModal({
   );
 
   return (
-    <div dir={t.meta.dir} className="fixed inset-0 z-50 bg-[#050a14]/86 flex items-center justify-center p-2 sm:p-4 safe-area-overlay">
-      <div className="w-full max-w-5xl h-[94dvh] bg-[#101d36] border-2 border-cyan-500/55 rounded-xl flex flex-col overflow-hidden shadow-2xl">
+    <div dir={t.meta.dir} className="fixed inset-0 z-50 bg-[#050a14]/88 flex items-center justify-center p-2 sm:p-4 safe-area-overlay">
+      <div className="w-full max-w-5xl h-[94dvh] scifi-panel border-2 border-cyan-400/55 rounded-xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-3 sm:px-5 py-2 sm:py-3 border-b-2 border-cyan-500/25 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -60,7 +60,7 @@ export function CampaignMapModal({
         </div>
 
         {/* Horizontal 6-Region Progression Strip */}
-        <div className="px-2.5 sm:px-5 py-2 bg-[#091326] border-b border-cyan-500/25 flex items-center gap-2 overflow-x-auto tactical-scroll shrink-0">
+        <div className="px-2.5 sm:px-5 py-2 bg-[#070f20] border-b border-cyan-500/25 flex items-center gap-2 overflow-x-auto tactical-scroll shrink-0">
           {CAMPAIGN_REGIONS.map((region) => {
             const unlocked = isRegionUnlocked(region, save.highestCompletedStage);
             const selected = inspectedRegionIdx === region.index;
@@ -76,10 +76,10 @@ export function CampaignMapModal({
                 onClick={() => setInspectedRegionIdx(region.index)}
                 className={`min-h-[44px] px-3 py-1.5 rounded-xl border-2 text-start shrink-0 transition-colors cursor-pointer flex items-center gap-2 ${
                   selected
-                    ? 'bg-cyan-400/15 border-cyan-400 text-slate-50'
+                    ? 'bg-cyan-400/18 border-cyan-300 text-slate-50 shadow-md shadow-cyan-950/50'
                     : unlocked
-                      ? 'bg-[#101d36] border-cyan-500/30 hover:border-cyan-400/70 text-slate-200'
-                      : 'bg-[#0c1629] border-slate-700/70 text-slate-400 hover:border-slate-500'
+                      ? 'scifi-card border-cyan-500/30 hover:border-cyan-400/70 text-slate-200'
+                      : 'bg-[#091122] border-slate-700/70 text-slate-400 hover:border-slate-500'
                 }`}
               >
                 <span
@@ -105,14 +105,20 @@ export function CampaignMapModal({
 
         {/* Region Summary + 12-Sector Linear Progression Grid */}
         <div className="flex-1 min-h-0 overflow-y-auto tactical-scroll p-2.5 sm:p-4 space-y-3">
-          <div className="bg-[#091326] border border-cyan-500/30 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <Compass className="w-4 h-4 text-cyan-400 shrink-0" />
-              <span className="font-bold text-slate-100 truncate">
+          <div className="relative overflow-hidden scifi-card border-2 border-cyan-500/35 rounded-xl px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <img
+              src="/assets/scifi/vfx/campaign_sector_banner.jpg"
+              alt="Planetary campaign sectors"
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover opacity-30 pointer-events-none"
+            />
+            <div className="relative z-10 flex items-center gap-2 min-w-0">
+              <Compass className="w-4 h-4 text-cyan-300 shrink-0" />
+              <span className="font-bold text-slate-50 truncate drop-shadow">
                 {t.campaign.regionNames[inspectedRegion.index]} ({t.enums.biomes[inspectedRegion.biome]})
               </span>
             </div>
-            <div className="text-[11px] font-semibold">
+            <div className="relative z-10 text-[11px] font-semibold">
               {inspectedRegionUnlocked ? (
                 <span className="text-emerald-300">{t.campaign.unlockedLabel}</span>
               ) : (

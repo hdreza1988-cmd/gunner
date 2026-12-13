@@ -9,7 +9,7 @@ export const DEFAULT_AVATAR_ID = 'alien_scout';
 export const AVATAR_CATALOG: AvatarOption[] = [
   {
     id: 'alien_scout',
-    src: '/assets/scifi/player/alien_portrait.png',
+    src: '/src/assets/images/hero_commander_art_1797182768129.jpg',
     accentColor: '#22D3EE',
   },
   {
