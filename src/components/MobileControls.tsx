@@ -177,11 +177,11 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
       {/* Mode C: Subtle transient origin feedback ONLY while dragging */}
       {mode === 'touch_to_move' && touchMoveOrigin && (
         <div
-          className="pointer-events-none fixed w-20 h-20 -ml-10 -mt-10 rounded-full border-2 border-cyan-300/45 flex items-center justify-center"
+          className="pointer-events-none fixed w-20 h-20 -ml-10 -mt-10 rounded-full border-2 border-sky-400/45 flex items-center justify-center"
           style={{ left: touchMoveOrigin.x, top: touchMoveOrigin.y }}
         >
           <div
-            className="w-8 h-8 rounded-full bg-cyan-400/50 border-2 border-cyan-300/80"
+            className="w-8 h-8 rounded-full bg-sky-400/45 border-2 border-slate-200/75"
             style={{ transform: `translate(${touchMoveKnob.dx}px, ${touchMoveKnob.dy}px)` }}
           />
         </div>
@@ -200,10 +200,10 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
             opacity: effOpacity,
             transform: `translate(-50%, -50%) scale(${effScale})`,
           }}
-          className="pointer-events-auto fixed w-28 h-28 rounded-full border-2 border-cyan-400/70 bg-[#091326]/65 flex items-center justify-center touch-none shadow-lg"
+          className="pointer-events-auto fixed w-28 h-28 rounded-full border-2 border-slate-500/70 bg-[#0b0e14]/75 flex items-center justify-center touch-none shadow-[0_6px_18px_rgba(0,0,0,0.65)]"
         >
           <div
-            className="w-12 h-12 rounded-full bg-cyan-300/85 border-2 border-slate-950 shadow"
+            className="w-12 h-12 rounded-full bg-slate-200/85 border-2 border-slate-900 shadow"
             style={{ transform: `translate(${joyKnob.dx}px, ${joyKnob.dy}px)` }}
           />
         </div>
@@ -242,7 +242,7 @@ export function MobileControls({ settings, onMoveVector, onFireHeld }: MobileCon
           opacity: effOpacity,
           transform: `translate(-50%, -50%) scale(${effScale})`,
         }}
-        className="pointer-events-auto fixed w-20 h-20 rounded-full border-2 border-slate-950 bg-cyan-400/90 active:bg-emerald-400 text-slate-950 flex items-center justify-center shadow-[0_4px_0_#083344] touch-none cursor-pointer"
+        className="pointer-events-auto fixed w-20 h-20 rounded-full border-2 border-slate-800 bg-amber-500/90 active:bg-sky-400 text-slate-950 flex items-center justify-center shadow-[0_6px_18px_rgba(0,0,0,0.65)] touch-none cursor-pointer"
         aria-label={t.hud.fireLabel}
       >
         <Crosshair className="w-7 h-7" />

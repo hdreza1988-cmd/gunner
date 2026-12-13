@@ -11,6 +11,18 @@ export interface ObstacleRect {
   kind: 'tree' | 'ruin_wall' | 'barrier' | 'warehouse' | 'tank' | 'rock' | 'crate' | 'building_solid';
   blocksBullets: boolean;
   tint: number;
+  variant?: number;
+  rotationRad?: number;
+  scale?: number;
+}
+
+export interface ForestDetailProp {
+  x: number;
+  y: number;
+  textureKey: string;
+  angle: number;
+  scale: number;
+  depthOffset: number;
 }
 
 export interface GeneratedChunk {
@@ -23,6 +35,8 @@ export interface GeneratedChunk {
   event: WorldEventData | null;
   building: BuildingData | null;
   ambientProps: Array<{ x: number; y: number; kind: 'patch' | 'crater' | 'track'; angle: number; scale: number }>;
+  forestDetails: ForestDetailProp[];
+  dirtPaths: Array<{ x: number; y: number; angle: number; scaleX: number; scaleY: number }>;
 }
 
 function hashCoords(seed: number, cx: number, cy: number, salt = 0): number {
@@ -95,6 +109,10 @@ export function generateChunk(
   // Safe spawn clearing around active level start chunk
   const isOriginChunk = cx === spawnChunk.cx && cy === spawnChunk.cy;
 
+  // Determine organic forest grove clearing vs dense woodland patch per chunk
+  const forestGroveRoll = (hashCoords(seed, cx, cy, 313) % 100) / 100;
+  const isForestClearing = biome === 'forest' && forestGroveRoll < 0.35;
+
   // Generate well-spaced obstacles using a 3x3 subgrid with enforced clearance so maps stay open & navigable
   const obstacles: ObstacleRect[] = [];
   const cellSize = CHUNK_SIZE / 3; // 256px cells
@@ -113,12 +131,16 @@ export function generateChunk(
       if (isOriginChunk && gx === 1 && gy === 1) continue;
       // Corridor gauntlet keeps a clean central tactical lane open
       if (layoutVariant === 'corridor_gauntlet' && gx === 1 && gy !== 1) continue;
+      // Organic forest clearing opens center cell while clustering trees at perimeter
+      if (isForestClearing && gx === 1 && gy === 1) continue;
 
       const baseChance =
         biome === 'desert'
           ? 0.22
           : biome === 'forest'
-            ? 0.34
+            ? isForestClearing
+              ? 0.28
+              : 0.38
             : biome === 'industrial'
               ? 0.30
               : 0.28;
@@ -138,20 +160,47 @@ export function generateChunk(
       let kind: ObstacleRect['kind'] = 'crate';
       let w = 64;
       let h = 64;
-      let blocksBullets = true;
+      const blocksBullets = true;
       let tint = 0x4b5563;
+      let variant = 0;
+      let rotationRad = 0;
+      let scale = 1;
 
       if (biome === 'forest') {
-        kind = rng() < 0.72 ? 'tree' : 'rock';
-        w = kind === 'tree' ? 62 : 56;
-        h = kind === 'tree' ? 62 : 48;
-        tint = kind === 'tree' ? 0x2d4a2b : 0x57534e;
+        const fRoll = rng();
+        if (fRoll < 0.64) {
+          kind = 'tree';
+          variant = Math.floor(rng() * 4);
+          scale = 0.86 + rng() * 0.34;
+          w = Math.round(62 * scale);
+          h = Math.round(62 * scale);
+          rotationRad = (rng() - 0.5) * 0.9;
+          tint = 0x2d4a2b;
+        } else if (fRoll < 0.88) {
+          kind = 'rock';
+          variant = Math.floor(rng() * 4);
+          scale = 0.84 + rng() * 0.36;
+          w = Math.round(56 * scale);
+          h = Math.round(48 * scale);
+          rotationRad = rng() * Math.PI * 2;
+          tint = 0x57534e;
+        } else {
+          kind = 'ruin_wall';
+          variant = Math.floor(rng() * 5);
+          scale = 0.88 + rng() * 0.22;
+          w = Math.round(88 * scale);
+          h = Math.round(48 * scale);
+          rotationRad = (rng() - 0.5) * 0.7;
+          tint = 0x52525b;
+        }
       } else if (biome === 'city') {
         const wallRate = layoutVariant === 'ruin_sector' ? 0.34 : 0.22;
         const rRoll = rng();
         kind = rRoll < wallRate ? 'ruin_wall' : rRoll < 0.74 ? 'barrier' : 'crate';
+        variant = kind === 'ruin_wall' ? Math.floor(rng() * 5) : 0;
         w = kind === 'ruin_wall' ? 92 : kind === 'barrier' ? 74 : 58;
-        h = kind === 'ruin_wall' ? 40 : kind === 'barrier' ? 34 : 58;
+        h = kind === 'ruin_wall' ? 44 : kind === 'barrier' ? 34 : 58;
+        rotationRad = kind === 'ruin_wall' ? (rng() - 0.5) * 0.5 : 0;
         tint = 0x52525b;
       } else if (biome === 'base') {
         kind = rng() < 0.45 ? 'warehouse' : 'barrier';
@@ -165,6 +214,8 @@ export function generateChunk(
         tint = 0x78716c;
       } else if (biome === 'desert') {
         kind = rng() < 0.7 ? 'rock' : 'barrier';
+        variant = kind === 'rock' ? Math.floor(rng() * 4) : 0;
+        rotationRad = kind === 'rock' ? rng() * Math.PI * 2 : 0;
         w = 68;
         h = 52;
         tint = 0xa16207;
@@ -185,6 +236,9 @@ export function generateChunk(
         kind,
         blocksBullets,
         tint,
+        variant,
+        rotationRad,
+        scale,
       });
     }
   }
@@ -328,6 +382,76 @@ export function generateChunk(
     });
   }
 
+  // Natural curving dirt trails + rich forest flora, fallen logs, wildflowers & weathered military wreckage
+  const dirtPaths: GeneratedChunk['dirtPaths'] = [];
+  const forestDetails: ForestDetailProp[] = [];
+  if (biome === 'forest') {
+    const trailCurvePhase = (hashCoords(seed, cx, cy, 701) % 628) / 100;
+    const horizontalTrail = (cx + cy) % 2 === 0;
+    const steps = 11;
+    for (let s = 0; s < steps; s++) {
+      const u = s / (steps - 1);
+      const wave = Math.sin(u * Math.PI * 2 + trailCurvePhase) * 68;
+      const tx = horizontalTrail ? worldX + u * CHUNK_SIZE : worldX + CHUNK_SIZE * 0.5 + wave;
+      const ty = horizontalTrail ? worldY + CHUNK_SIZE * 0.5 + wave : worldY + u * CHUNK_SIZE;
+      dirtPaths.push({
+        x: Math.round(tx),
+        y: Math.round(ty),
+        angle: (horizontalTrail ? 0 : Math.PI * 0.5) + Math.cos(u * Math.PI * 2 + trailCurvePhase) * 0.38,
+        scaleX: 0.9 + rng() * 0.45,
+        scaleY: 0.8 + rng() * 0.35,
+      });
+    }
+
+    const detailCount = isForestClearing ? 22 : 28;
+    for (let d = 0; d < detailCount; d++) {
+      const px = worldX + 26 + rng() * (CHUNK_SIZE - 52);
+      const py = worldY + 26 + rng() * (CHUNK_SIZE - 52);
+      // Skip placing foliage directly inside solid building footprints or ruin centers
+      if (building && Math.hypot(px - building.x, py - building.y) < 108) continue;
+      if (ruin && Math.hypot(px - ruin.x, py - ruin.y) < 76) continue;
+
+      const roll = rng();
+      let textureKey = 'tex_forest_fern_0';
+      let scale = 0.75 + rng() * 0.5;
+      let depthOffset = 1.6;
+      if (roll < 0.24) {
+        textureKey = `tex_forest_bush_${Math.floor(rng() * 3)}`;
+        scale = 0.75 + rng() * 0.52;
+        depthOffset = 2.4;
+      } else if (roll < 0.46) {
+        textureKey = `tex_forest_fern_${Math.floor(rng() * 2)}`;
+        scale = 0.72 + rng() * 0.48;
+        depthOffset = 1.8;
+      } else if (roll < 0.66) {
+        textureKey = `tex_forest_flower_${Math.floor(rng() * 3)}`;
+        scale = 0.68 + rng() * 0.42;
+        depthOffset = 1.7;
+      } else if (roll < 0.8) {
+        textureKey = `tex_forest_leaves_${Math.floor(rng() * 2)}`;
+        scale = 0.8 + rng() * 0.55;
+        depthOffset = 1.3;
+      } else if (roll < 0.91) {
+        textureKey = `tex_forest_log_${Math.floor(rng() * 2)}`;
+        scale = 0.8 + rng() * 0.45;
+        depthOffset = 2.2;
+      } else {
+        textureKey = `tex_forest_mil_debris_${Math.floor(rng() * 3)}`;
+        scale = 0.78 + rng() * 0.35;
+        depthOffset = 2.1;
+      }
+
+      forestDetails.push({
+        x: Math.round(px),
+        y: Math.round(py),
+        textureKey,
+        angle: rng() * Math.PI * 2,
+        scale,
+        depthOffset,
+      });
+    }
+  }
+
   return {
     key,
     cx,
@@ -338,5 +462,7 @@ export function generateChunk(
     event,
     building,
     ambientProps,
+    forestDetails,
+    dirtPaths,
   };
 }

@@ -19,9 +19,16 @@ import {
   shouldEnemyPursuePlayer,
 } from '../systems/enemyAI';
 import {
+  DEFAULT_WEATHER_TRANSITION_DURATION_SEC,
+  EnvironmentProfile,
+  WeatherTransitionState,
+  createWeatherTransition,
   getEnvironmentProfile,
+  interpolateEnvironmentProfile,
+  lerpColorHex,
   normalizeSeasonEnvironment,
   selectNextWaveEnvironment,
+  stepWeatherTransition,
 } from '../systems/environmentSystem';
 import { buildStageResult, hasInventoryCapacity } from '../systems/rewardSettlement';
 import { computePlayerStats } from '../systems/statCalculator';
@@ -160,9 +167,13 @@ interface ActiveBullet {
 interface LoadedChunkVisuals {
   data: GeneratedChunk;
   groundTile: Phaser.GameObjects.TileSprite;
+  groundBlendTile: Phaser.GameObjects.TileSprite;
   ambientGraphics: Phaser.GameObjects.Graphics;
   envOverlayGraphics: Phaser.GameObjects.Graphics;
+  dirtPathSprites: Phaser.GameObjects.Image[];
+  forestDetailSprites: Phaser.GameObjects.Image[];
   obstacleSprites: Array<{ sprite: Phaser.GameObjects.Image; obs: ObstacleRect }>;
+  ruinVariant: number;
   ruinSprite?: Phaser.GameObjects.Image;
   ruinLockSprite?: Phaser.GameObjects.Image;
   ruinGlow?: Phaser.GameObjects.Arc;
@@ -215,6 +226,8 @@ export class PhaserGameScene extends Phaser.Scene {
   private eventZoneGraphics!: Phaser.GameObjects.Graphics;
   private weatherGraphics!: Phaser.GameObjects.Graphics;
   private nightOverlay!: Phaser.GameObjects.Graphics;
+  private fogVignetteSprite!: Phaser.GameObjects.Image;
+  private fogPuffSprites: Phaser.GameObjects.Image[] = [];
 
   private loadedChunks = new Map<string, LoadedChunkVisuals>();
   private persistentRuins = new Map<string, RuinData>();
@@ -301,8 +314,10 @@ export class PhaserGameScene extends Phaser.Scene {
   private sessionLoot: EquipmentItem[] = [];
 
   private hudAccumMs = 0;
+  private weatherOverlayAccumMs = 0;
   private weatherParticles: Array<{ x: number; y: number; len: number; speed: number; size: number; drift: number }> = [];
   private currentEnvironment: SeasonEnvironmentType = 'spring';
+  private weatherTransition: WeatherTransitionState = createWeatherTransition('spring', 'spring');
   private environmentHistory: SeasonEnvironmentType[] = [];
   private startOriginX = 0;
   private startOriginY = 0;
@@ -384,26 +399,45 @@ export class PhaserGameScene extends Phaser.Scene {
     this.load.image('tex_interior_cryopod', '/assets/scifi/buildings/interior_cryopod.png');
     this.load.image('tex_interior_exit_pad', '/assets/scifi/buildings/interior_exit_pad.png');
 
-    // Cartoon Sci-Fi VFX
+    // Dark Semi-Realistic VFX
     this.load.image('tex_contact_shadow', '/assets/scifi/vfx/contact_shadow.png');
     this.load.image('tex_muzzle', '/assets/scifi/vfx/muzzle_plasma.png');
     this.load.image('tex_bullet_player', '/assets/scifi/vfx/bullet_plasma.png');
     this.load.image('tex_bullet_enemy', '/assets/scifi/vfx/bullet_enemy_bio.png');
+
+    // Dark Semi-Realistic Top-Down Hero & Enemy Cutouts
+    this.load.image('tex_master_player', '/assets/scifi/units/player_base.png');
+    this.load.image('tex_master_player_preview', '/assets/scifi/units/player_preview.png');
+    Object.keys(ENEMIES_CATALOG).forEach((enemyId) => {
+      this.load.image(`tex_master_enemy_${enemyId}`, `/assets/scifi/units/${enemyId}.png`);
+    });
   }
 
-  private registerSpriteAnimations() {
-    if (this.textures.exists('sheet_player')) {
-      for (const def of PLAYER_ANIM_DEFS) {
-        if (!this.anims.exists(def.key)) {
-          this.anims.create({
-            key: def.key,
-            frames: this.anims.generateFrameNumbers('sheet_player', { frames: def.frames }),
-            frameRate: def.frameRate,
-            repeat: def.repeat,
-          });
-        }
+  private registerPlayerAnimationsForSheet(playerSheetKey: string) {
+    if (!this.textures.exists(playerSheetKey)) return;
+    for (const def of PLAYER_ANIM_DEFS) {
+      const animKey = `${playerSheetKey}_${def.state}`;
+      if (!this.anims.exists(animKey)) {
+        this.anims.create({
+          key: animKey,
+          frames: this.anims.generateFrameNumbers(playerSheetKey, { frames: def.frames }),
+          frameRate: def.frameRate,
+          repeat: def.repeat,
+        });
+      }
+      if (!this.anims.exists(def.key)) {
+        this.anims.create({
+          key: def.key,
+          frames: this.anims.generateFrameNumbers(playerSheetKey, { frames: def.frames }),
+          frameRate: def.frameRate,
+          repeat: def.repeat,
+        });
       }
     }
+  }
+
+  private registerSpriteAnimations(playerSheetKey = 'sheet_player') {
+    this.registerPlayerAnimationsForSheet(playerSheetKey);
 
     Object.values(ENEMIES_CATALOG).forEach((cfg) => {
       const sheetKey = `sheet_enemy_${cfg.id}`;
@@ -469,6 +503,7 @@ export class PhaserGameScene extends Phaser.Scene {
     if (!this.canMutateScene()) return;
     const save = this.bridge.getSaveData();
     const playerKey = bakePlayerTexture(this, save);
+    this.registerPlayerAnimationsForSheet(playerKey);
     if (this.playerSprite.texture.key !== playerKey) {
       this.playerSprite.setTexture(playerKey, 0);
     }
@@ -521,9 +556,12 @@ export class PhaserGameScene extends Phaser.Scene {
     this.sessionLoot = [];
 
     const playerKey = bakePlayerTexture(this, save);
+    this.registerPlayerAnimationsForSheet(playerKey);
     this.startOriginX = this.stageConfig.spawnOffset.x;
     this.startOriginY = this.stageConfig.spawnOffset.y;
     this.currentEnvironment = normalizeSeasonEnvironment(this.stageConfig.weather);
+    this.weatherTransition = createWeatherTransition(this.currentEnvironment, this.currentEnvironment);
+    this.weatherOverlayAccumMs = 0;
     this.environmentHistory = [this.currentEnvironment];
     this.autoInteractCooldown = 0;
     this.needKeyToastCooldown = 0;
@@ -533,19 +571,20 @@ export class PhaserGameScene extends Phaser.Scene {
 
     this.playerSprite.setTexture(playerKey, 0);
     this.playerSprite.setOrigin(0.5, 0.5);
-    this.playerSprite.setDisplaySize(86, 86);
+    this.playerSprite.setDisplaySize(90, 90);
     this.playerSprite.setRotation(0);
     this.playerSprite.setFlipX(false);
     this.playerSprite.clearTint();
     this.playerSprite.setPosition(this.startOriginX, this.startOriginY);
     const weaponTexKey = `tex_held_weapon_${save.equippedWeaponId}`;
+    const [wSx, wSy] = this.getHeldWeaponScale(save.equippedWeaponId);
     if (this.playerWeaponSprite) {
       if (this.textures.exists(weaponTexKey)) this.playerWeaponSprite.setTexture(weaponTexKey);
       this.playerWeaponSprite
-        .setPosition(this.startOriginX + 17, this.startOriginY)
-        .setDisplaySize(60, 22)
+        .setPosition(this.startOriginX + 12, this.startOriginY + 4)
+        .setOrigin(0.28, 0.5)
         .setRotation(0)
-        .setScale(1)
+        .setScale(wSx, wSy)
         .setAlpha(1)
         .setVisible(true);
     }
@@ -569,7 +608,7 @@ export class PhaserGameScene extends Phaser.Scene {
     this.applyCameraZoom(save);
 
     this.updateChunksAroundPlayer();
-    this.applyWaveEnvironment(this.currentEnvironment, false);
+    this.applyWaveEnvironment(this.currentEnvironment, false, true);
     audioSystem.setMusicMode('combat');
     audioSystem.setEnvironmentAudio(this.currentEnvironment, true);
     this.spawnCurrentWave();
@@ -581,23 +620,24 @@ export class PhaserGameScene extends Phaser.Scene {
     const save = this.bridge.getSaveData();
     ensureBaseTextures(this);
     const playerKey = bakePlayerTexture(this, save);
-    this.registerSpriteAnimations();
+    this.registerSpriteAnimations(playerKey);
 
     this.worldLayer = this.add.container(0, 0).setDepth(1);
     this.eventZoneGraphics = this.add.graphics().setDepth(4);
     this.aimLaser = this.add.graphics().setDepth(9.5);
 
     this.playerShadow = this.add.image(0, 6, 'tex_contact_shadow').setDisplaySize(54, 54).setDepth(9);
-    this.playerSprite = this.add.sprite(0, 0, playerKey, 0).setDisplaySize(86, 86).setDepth(this.yDepth(0));
+    this.playerSprite = this.add.sprite(0, 0, playerKey, 0).setDisplaySize(90, 90).setDepth(this.yDepth(0));
     const initWeaponKey = this.textures.exists(`tex_held_weapon_${save.equippedWeaponId}`)
       ? `tex_held_weapon_${save.equippedWeaponId}`
       : 'tex_held_weapon_m9_service';
+    const [initWSx, initWSy] = this.getHeldWeaponScale(save.equippedWeaponId);
     this.playerWeaponSprite = this.add
-      .image(17, 0, initWeaponKey)
-      .setOrigin(0.25, 0.5)
-      .setDisplaySize(60, 22)
+      .image(12, 0, initWeaponKey)
+      .setOrigin(0.28, 0.5)
+      .setScale(initWSx, initWSy)
       .setDepth(this.yDepth(0) + 0.05);
-    this.reloadMagSprite = this.add.image(0, 0, 'tex_mag_cell').setDisplaySize(16, 10).setDepth(14).setVisible(false);
+    this.reloadMagSprite = this.add.image(0, 0, 'tex_mag_cell').setDisplaySize(14, 9).setDepth(14).setVisible(false);
     this.targetReticle = this.add.graphics().setDepth(15);
     this.muzzleSprite = this.add.image(0, 0, 'tex_muzzle').setDepth(14).setVisible(false);
     this.reloadBg = this.add.rectangle(0, 34, 42, 6, 0x09090b, 0.85).setDepth(16).setVisible(false);
@@ -605,6 +645,23 @@ export class PhaserGameScene extends Phaser.Scene {
 
     this.weatherGraphics = this.add.graphics().setScrollFactor(0).setDepth(30);
     this.nightOverlay = this.add.graphics().setScrollFactor(0).setDepth(28);
+    this.fogVignetteSprite = this.add
+      .image(this.scale.width * 0.5, this.scale.height * 0.5, 'tex_fog_vignette')
+      .setScrollFactor(0)
+      .setDepth(28.5)
+      .setVisible(false);
+    this.fogPuffSprites = [];
+    for (let i = 0; i < 12; i++) {
+      const puff = this.add
+        .image(Math.random() * this.scale.width, Math.random() * this.scale.height, 'tex_smoke_puff')
+        .setScrollFactor(0)
+        .setDepth(28.8)
+        .setTint(0x94a3b8)
+        .setAlpha(0.16)
+        .setDisplaySize(280 + (i % 3) * 90, 140 + (i % 4) * 40)
+        .setVisible(false);
+      this.fogPuffSprites.push(puff);
+    }
 
     for (let i = 0; i < 95; i++) {
       this.weatherParticles.push({
@@ -663,6 +720,14 @@ export class PhaserGameScene extends Phaser.Scene {
     });
 
     this.startNewStage(save.currentStage);
+  }
+
+  private getHeldWeaponScale(weaponId: string): [number, number] {
+    if (weaponId === 'm9_service') return [32 / 96, 12 / 32];
+    if (weaponId === 'sr25_marksman' || weaponId === 'm249_saw' || weaponId === 'arc7_railcarbine') {
+      return [48 / 96, 15 / 32];
+    }
+    return [42 / 96, 14 / 32];
   }
 
   private handleWindowBlur = () => {
@@ -731,8 +796,11 @@ export class PhaserGameScene extends Phaser.Scene {
 
   private destroyChunkVisuals(vis: LoadedChunkVisuals) {
     vis.groundTile.destroy();
+    vis.groundBlendTile.destroy();
     vis.ambientGraphics.destroy();
     vis.envOverlayGraphics.destroy();
+    vis.dirtPathSprites.forEach((s) => s.destroy());
+    vis.forestDetailSprites.forEach((s) => s.destroy());
     vis.obstacleSprites.forEach((s) => s.sprite.destroy());
     vis.ruinSprite?.destroy();
     vis.ruinLockSprite?.destroy();
@@ -743,6 +811,17 @@ export class PhaserGameScene extends Phaser.Scene {
     vis.buildingSprite?.destroy();
     vis.buildingBadge?.destroy();
     vis.buildingDoorGlow?.destroy();
+  }
+
+  private getEffectiveEnvProfile(): EnvironmentProfile {
+    if (this.weatherTransition.active) {
+      return interpolateEnvironmentProfile(
+        this.weatherTransition.fromEnv,
+        this.weatherTransition.toEnv,
+        this.weatherTransition.easedProgress
+      );
+    }
+    return getEnvironmentProfile(this.currentEnvironment);
   }
 
   private updateChunksAroundPlayer() {
@@ -770,115 +849,159 @@ export class PhaserGameScene extends Phaser.Scene {
     }
   }
 
-  private renderChunkEnvironmentOverlay(vis: LoadedChunkVisuals, env: SeasonEnvironmentType) {
-    ensureSeasonEnvironmentTextures(this, vis.data.biome, env);
+  private renderChunkEnvironmentOverlay(vis: LoadedChunkVisuals, env: SeasonEnvironmentType, redrawOverlays = true) {
+    const trans = this.weatherTransition;
+    const isBlending = trans.active;
+    const activeEnv = isBlending ? (trans.easedProgress >= 0.5 ? trans.toEnv : trans.fromEnv) : env;
 
-    const profile = getEnvironmentProfile(env);
-    const g = vis.envOverlayGraphics;
-    g.clear();
+    ensureSeasonEnvironmentTextures(this, vis.data.biome, isBlending ? trans.fromEnv : env);
+    if (isBlending) {
+      ensureSeasonEnvironmentTextures(this, vis.data.biome, trans.toEnv);
+    }
 
-    const groundKey = getSeasonalGroundKey(vis.data.biome, env);
-    if (this.textures.exists(groundKey)) {
-      vis.groundTile.setTexture(groundKey);
+    const profile = isBlending
+      ? interpolateEnvironmentProfile(trans.fromEnv, trans.toEnv, trans.easedProgress)
+      : getEnvironmentProfile(env);
+
+    // Smooth ground tile crossfade
+    const baseGroundEnv = isBlending ? trans.fromEnv : env;
+    const baseGroundKey = getSeasonalGroundKey(vis.data.biome, baseGroundEnv);
+    if (this.textures.exists(baseGroundKey)) {
+      if (vis.groundTile.texture.key !== baseGroundKey) {
+        vis.groundTile.setTexture(baseGroundKey);
+      }
       vis.groundTile.clearTint();
     } else {
       vis.groundTile.setTint(profile.groundTint);
     }
 
+    if (isBlending) {
+      const targetGroundKey = getSeasonalGroundKey(vis.data.biome, trans.toEnv);
+      if (this.textures.exists(targetGroundKey) && vis.groundBlendTile.texture.key !== targetGroundKey) {
+        vis.groundBlendTile.setTexture(targetGroundKey);
+      }
+      vis.groundBlendTile.setVisible(trans.easedProgress > 0.004).setAlpha(trans.easedProgress);
+    } else {
+      vis.groundBlendTile.setVisible(false).setAlpha(0);
+    }
+
+    // Harmonize forest ground props smoothly with active season tint
+    for (const detailSp of vis.forestDetailSprites) {
+      if (isBlending || env !== 'spring') {
+        detailSp.setTint(profile.foliageTint);
+      } else {
+        detailSp.clearTint();
+      }
+    }
+
+    // Update obstacle textures (preserving individual procedural variants)
     for (const item of vis.obstacleSprites) {
       if (item.obs.kind === 'building_solid') continue;
-      const obsKey = getSeasonalObstacleKey(item.obs.kind, env);
+      const obsKey = getSeasonalObstacleKey(item.obs.kind, activeEnv, item.obs.variant ?? 0);
       if (this.textures.exists(obsKey)) {
-        item.sprite.setTexture(obsKey);
-        item.sprite.clearTint();
+        if (item.sprite.texture.key !== obsKey) {
+          item.sprite.setTexture(obsKey);
+        }
+        if (isBlending) {
+          item.sprite.setTint(item.obs.kind === 'tree' ? profile.foliageTint : profile.structureTint);
+        } else {
+          item.sprite.clearTint();
+        }
       } else {
         item.sprite.setTint(item.obs.kind === 'tree' ? profile.foliageTint : profile.structureTint);
       }
     }
 
     if (vis.buildingSprite) {
-      const bKey = getSeasonalBuildingKey('closed', env);
-      if (this.textures.exists(bKey)) {
+      const bKey = getSeasonalBuildingKey('closed', activeEnv);
+      if (this.textures.exists(bKey) && vis.buildingSprite.texture.key !== bKey) {
         vis.buildingSprite.setTexture(bKey);
       }
     }
 
+    if (!redrawOverlays) return;
+
+    const g = vis.envOverlayGraphics;
+    g.clear();
     const wx = vis.data.cx * CHUNK_SIZE;
     const wy = vis.data.cy * CHUNK_SIZE;
 
-    if (profile.snowAccumulation > 0.25) {
-      // Deep cartoon snowdrifts, glacial frost ledges & frosted vault/outpost eaves
-      g.fillStyle(0xf8fafc, 0.76);
-      for (const item of vis.obstacleSprites) {
-        g.fillEllipse(item.obs.x, item.obs.y - item.obs.h * 0.28, item.obs.w * 0.82, Math.max(12, item.obs.h * 0.34));
-      }
-      if (vis.data.building) {
-        g.fillEllipse(vis.data.building.x, vis.data.building.y - 46, 114, 30);
-      }
-      if (vis.data.ruin) {
-        g.fillEllipse(vis.data.ruin.x, vis.data.ruin.y - 26, 68, 20);
-      }
+    // Smoothly scaled snowdrifts / frost banks
+    if (profile.snowAccumulation > 0.04) {
+      const sAmt = profile.snowAccumulation;
       for (let i = 0; i < 8; i++) {
         const px = wx + ((Math.abs(vis.data.cx * 73 + i * 197) % (CHUNK_SIZE - 140)) + 70);
         const py = wy + ((Math.abs(vis.data.cy * 91 + i * 251) % (CHUNK_SIZE - 140)) + 70);
-        g.fillStyle(0xe2e8f0, 0.34);
-        g.fillEllipse(px, py, 72, 42);
-        g.fillStyle(0xffffff, 0.48);
-        g.fillEllipse(px - 8, py - 4, 34, 16);
+        g.fillStyle(0xcbd5e1, 0.19 * sAmt);
+        g.fillEllipse(px, py, 78, 44);
+        g.fillStyle(0xf1f5f9, 0.26 * sAmt);
+        g.fillEllipse(px - 6, py - 3, 36, 18);
       }
-    } else if (profile.wetnessSheen > 0.55) {
-      // Reflective rainwater pools with double concentric ripple rings + wet roof highlights
+    }
+
+    // Smoothly scaled rainwater pools
+    if (profile.wetnessSheen > 0.25) {
+      const wetAmt = Math.min(1, (profile.wetnessSheen - 0.25) / 0.7);
       for (let i = 0; i < 6; i++) {
         const px = wx + ((Math.abs(vis.data.cx * 113 + i * 179) % (CHUNK_SIZE - 160)) + 80);
         const py = wy + ((Math.abs(vis.data.cy * 137 + i * 223) % (CHUNK_SIZE - 160)) + 80);
-        g.fillStyle(0x0c4a6e, 0.38);
-        g.fillEllipse(px, py, 82, 48);
-        g.lineStyle(1.8, 0x38bdf8, 0.36);
-        g.strokeEllipse(px, py, 70, 40);
-        g.lineStyle(1.2, 0xbae6fd, 0.28);
-        g.strokeEllipse(px - 6, py - 3, 34, 18);
+        g.fillStyle(0x09111c, 0.42 * wetAmt);
+        g.fillEllipse(px, py, 82, 46);
+        g.lineStyle(1, 0x38bdf8, 0.18 * wetAmt);
+        g.strokeEllipse(px, py, 64, 34);
       }
-      if (vis.data.building) {
-        g.fillStyle(0x38bdf8, 0.18);
-        g.fillEllipse(vis.data.building.x - 10, vis.data.building.y - 22, 86, 24);
-      }
-    } else if (env === 'dense_fog') {
-      // Swirling low-lying ground mist pools & pale cyan bioluminescent fungal rings
+    }
+
+    // Low-lying ground mist banks scaled by fog density
+    if (profile.fogDensity > 0.12) {
+      const mistAmt = Math.min(1, profile.fogDensity);
       for (let i = 0; i < 6; i++) {
         const px = wx + ((Math.abs(vis.data.cx * 89 + i * 173) % (CHUNK_SIZE - 150)) + 75);
         const py = wy + ((Math.abs(vis.data.cy * 107 + i * 239) % (CHUNK_SIZE - 150)) + 75);
-        g.fillStyle(0xcbd5e1, 0.16);
-        g.fillEllipse(px, py, 108, 48);
-        g.fillStyle(0x5eead4, 0.22);
-        g.fillCircle(px + 22, py + 8, 5);
+        g.fillStyle(0x94a3b8, 0.13 * mistAmt);
+        g.fillEllipse(px, py, 118, 52);
       }
-    } else if (env === 'summer') {
-      // Sun-scorched dusty amber ripples & cracked basalt patches
-      for (let i = 0; i < 7; i++) {
-        const px = wx + ((Math.abs(vis.data.cx * 67 + i * 163) % (CHUNK_SIZE - 140)) + 70);
-        const py = wy + ((Math.abs(vis.data.cy * 97 + i * 229) % (CHUNK_SIZE - 140)) + 70);
-        g.fillStyle(0xf59e0b, 0.18);
-        g.fillEllipse(px, py, 54, 24);
-      }
-    } else if (env === 'spring' || env === 'autumn') {
-      const col = env === 'spring' ? 0xf472b6 : 0xf97316;
-      const accent = env === 'spring' ? 0x34d399 : 0xfbbf24;
-      for (let i = 0; i < 9; i++) {
+    }
+
+    // Autumn leaf litter / summer dry dust subtle weights
+    const autumnWeight =
+      activeEnv === 'autumn'
+        ? 1 - (isBlending ? Math.abs(trans.easedProgress - (trans.toEnv === 'autumn' ? 1 : 0)) : 0)
+        : 0;
+    if (autumnWeight > 0.05) {
+      for (let i = 0; i < 8; i++) {
         const px = wx + ((Math.abs(vis.data.cx * 61 + i * 149) % (CHUNK_SIZE - 120)) + 60);
         const py = wy + ((Math.abs(vis.data.cy * 83 + i * 211) % (CHUNK_SIZE - 120)) + 60);
-        g.fillStyle(col, 0.36);
-        g.fillCircle(px, py, 5.5);
-        g.fillStyle(accent, 0.32);
-        g.fillCircle(px + 13, py + 7, 4);
+        g.fillStyle(0x9a3412, 0.22 * autumnWeight);
+        g.fillEllipse(px, py, 10, 5);
       }
     }
   }
 
-  private applyWaveEnvironment(env: SeasonEnvironmentType, notify: boolean) {
-    this.currentEnvironment = env;
-    audioSystem.setEnvironmentAudio(env, !this.activeInterior);
-    for (const vis of this.loadedChunks.values()) {
-      this.renderChunkEnvironmentOverlay(vis, env);
+  private applyWaveEnvironment(env: SeasonEnvironmentType, notify: boolean, instant = false) {
+    if (instant || env === this.currentEnvironment) {
+      this.currentEnvironment = env;
+      this.weatherTransition = createWeatherTransition(env, env);
+      audioSystem.setEnvironmentAudio(env, !this.activeInterior);
+      for (const vis of this.loadedChunks.values()) {
+        this.renderChunkEnvironmentOverlay(vis, env, true);
+      }
+    } else {
+      const fromEnv = this.weatherTransition.active
+        ? this.weatherTransition.easedProgress >= 0.5
+          ? this.weatherTransition.toEnv
+          : this.weatherTransition.fromEnv
+        : this.currentEnvironment;
+      this.weatherTransition = createWeatherTransition(
+        fromEnv,
+        env,
+        DEFAULT_WEATHER_TRANSITION_DURATION_SEC
+      );
+      this.weatherOverlayAccumMs = 0;
+      audioSystem.setEnvironmentTransition(fromEnv, env, 0, !this.activeInterior);
+      for (const vis of this.loadedChunks.values()) {
+        this.renderChunkEnvironmentOverlay(vis, env, true);
+      }
     }
     if (notify) {
       this.bridge.onToast('', 'info', 'weather', `env_${env}`);
@@ -906,13 +1029,26 @@ export class PhaserGameScene extends Phaser.Scene {
       spawnChunk
     );
 
+    const activeEnv = this.weatherTransition.active
+      ? this.weatherTransition.easedProgress >= 0.5
+        ? this.weatherTransition.toEnv
+        : this.weatherTransition.fromEnv
+      : this.currentEnvironment;
+    ensureSeasonEnvironmentTextures(this, data.biome, activeEnv);
+
     const wx = cx * CHUNK_SIZE;
     const wy = cy * CHUNK_SIZE;
 
     const groundTile = this.add
       .tileSprite(wx + CHUNK_SIZE / 2, wy + CHUNK_SIZE / 2, CHUNK_SIZE, CHUNK_SIZE, `tex_ground_${data.biome}`)
       .setDepth(0);
+    const groundBlendTile = this.add
+      .tileSprite(wx + CHUNK_SIZE / 2, wy + CHUNK_SIZE / 2, CHUNK_SIZE, CHUNK_SIZE, `tex_ground_${data.biome}`)
+      .setDepth(0.2)
+      .setVisible(false)
+      .setAlpha(0);
     this.worldLayer.add(groundTile);
+    this.worldLayer.add(groundBlendTile);
 
     // Subtle sci-fi battlefield wear details + stage layout architectural ground landmarks
     const ambientGraphics = this.add.graphics().setDepth(1);
@@ -931,7 +1067,6 @@ export class PhaserGameScene extends Phaser.Scene {
     const biomeAccent = biomeAccentMap[data.biome] ?? 0x22d3ee;
 
     if (layoutVariant === 'corridor_gauntlet') {
-      // Tactical reinforced transit corridor stripes along center axis
       ambientGraphics.fillStyle(0x091326, 0.28);
       ambientGraphics.fillRect(wx, midY - 68, CHUNK_SIZE, 136);
       ambientGraphics.lineStyle(2, biomeAccent, 0.22);
@@ -943,55 +1078,84 @@ export class PhaserGameScene extends Phaser.Scene {
         ambientGraphics.lineBetween(sx - 18, midY + 22, sx + 18, midY);
       }
     } else if (layoutVariant === 'outpost_cluster') {
-      // Colony sector perimeter paving & beacon pad
       ambientGraphics.lineStyle(1.8, biomeAccent, 0.16);
       ambientGraphics.strokeRect(wx + 24, wy + 24, CHUNK_SIZE - 48, CHUNK_SIZE - 48);
       ambientGraphics.strokeCircle(midX, midY, 84);
     } else if (layoutVariant === 'ruin_sector') {
-      // Ancient concentric monolith sigil rings & stone causeways
       ambientGraphics.lineStyle(2, biomeAccent, 0.18);
       ambientGraphics.strokeCircle(midX, midY, 130);
       ambientGraphics.strokeCircle(midX, midY, 88);
       ambientGraphics.lineBetween(wx, midY, wx + CHUNK_SIZE, midY);
       ambientGraphics.lineBetween(midX, wy, midX, wy + CHUNK_SIZE);
     } else {
-      // Open frontier: subtle tactical drop-zone beacon on spawn chunk
       if (cx === spawnChunk.cx && cy === spawnChunk.cy) {
-        ambientGraphics.lineStyle(2.4, biomeAccent, 0.34);
-        ambientGraphics.strokeCircle(this.startOriginX, this.startOriginY, 72);
-        ambientGraphics.lineStyle(1.4, biomeAccent, 0.22);
-        ambientGraphics.strokeCircle(this.startOriginX, this.startOriginY, 108);
+        ambientGraphics.lineStyle(1.4, biomeAccent, 0.08);
+        ambientGraphics.strokeCircle(this.startOriginX, this.startOriginY, 62);
       }
     }
 
     for (const prop of data.ambientProps) {
       if (prop.kind === 'crater') {
-        ambientGraphics.fillStyle(0x060b16, 0.36);
-        ambientGraphics.fillEllipse(prop.x, prop.y, 34 * prop.scale, 28 * prop.scale);
-        ambientGraphics.lineStyle(1.5, biomeAccent, 0.22);
-        ambientGraphics.strokeEllipse(prop.x, prop.y, 38 * prop.scale, 31 * prop.scale);
+        ambientGraphics.fillStyle(0x06090e, 0.24);
+        ambientGraphics.fillEllipse(prop.x, prop.y, 30 * prop.scale, 24 * prop.scale);
+        ambientGraphics.fillStyle(0x020408, 0.28);
+        ambientGraphics.fillEllipse(prop.x + 2, prop.y + 2, 16 * prop.scale, 12 * prop.scale);
       } else if (prop.kind === 'track') {
-        ambientGraphics.lineStyle(2, 0x0f172a, 0.24);
+        ambientGraphics.lineStyle(2, 0x0b0f17, 0.22);
         const dx = Math.cos(prop.angle) * 28 * prop.scale;
         const dy = Math.sin(prop.angle) * 28 * prop.scale;
         ambientGraphics.lineBetween(prop.x - dx, prop.y - dy, prop.x + dx, prop.y + dy);
         ambientGraphics.lineBetween(prop.x - dx + 7, prop.y - dy + 5, prop.x + dx + 7, prop.y + dy + 5);
       } else {
-        ambientGraphics.fillStyle(0x090f1d, 0.14);
-        ambientGraphics.fillEllipse(prop.x, prop.y, 44 * prop.scale, 34 * prop.scale);
+        ambientGraphics.fillStyle(0x090d14, 0.1);
+        ambientGraphics.fillEllipse(prop.x, prop.y, 38 * prop.scale, 28 * prop.scale);
       }
+    }
+
+    // Natural worn forest dirt trails
+    const dirtPathSprites: Phaser.GameObjects.Image[] = [];
+    if (this.textures.exists('tex_forest_dirt_node')) {
+      for (const dp of data.dirtPaths ?? []) {
+        const sp = this.add
+          .image(dp.x, dp.y, 'tex_forest_dirt_node')
+          .setDepth(0.8)
+          .setRotation(dp.angle)
+          .setScale(dp.scaleX, dp.scaleY)
+          .setAlpha(0.65);
+        this.worldLayer.add(sp);
+        dirtPathSprites.push(sp);
+      }
+    }
+
+    // Rich non-blocking forest floor details (ferns, bushes, muted wildflowers, fallen logs, leaf litter, military debris)
+    const forestDetailSprites: Phaser.GameObjects.Image[] = [];
+    for (const fd of data.forestDetails ?? []) {
+      if (!this.textures.exists(fd.textureKey)) continue;
+      const sp = this.add
+        .image(fd.x, fd.y, fd.textureKey)
+        .setDepth(fd.depthOffset)
+        .setRotation(fd.angle)
+        .setScale(fd.scale);
+      forestDetailSprites.push(sp);
     }
 
     const obstacleSprites: Array<{ sprite: Phaser.GameObjects.Image; obs: ObstacleRect }> = [];
     for (const obs of data.obstacles) {
       if (obs.kind === 'building_solid') continue;
-      const sp = this.add.image(obs.x, obs.y, `tex_obs_${obs.kind}`).setDepth(this.yDepth(obs.y));
-      const drawW = Math.round(obs.w * 1.32);
-      const drawH = Math.round(obs.h * 1.32);
-      sp.setDisplaySize(Math.max(drawW, 74), Math.max(drawH, 74));
+      const obsKey = getSeasonalObstacleKey(obs.kind, activeEnv, obs.variant ?? 0);
+      const texKey = this.textures.exists(obsKey) ? obsKey : `tex_obs_${obs.kind}`;
+      const sp = this.add
+        .image(obs.x, obs.y, texKey)
+        .setDepth(this.yDepth(obs.y))
+        .setRotation(obs.rotationRad ?? 0);
+      const scaleMult = obs.scale ?? 1;
+      const drawW = Math.round(obs.w * 1.38 * scaleMult);
+      const drawH = Math.round(obs.h * 1.38 * scaleMult);
+      sp.setDisplaySize(Math.max(drawW, 78), Math.max(drawH, 78));
       obstacleSprites.push({ sprite: sp, obs });
     }
 
+    const ruinVariant = Math.abs(cx * 3 + cy * 5) % 3;
     let ruinSprite: Phaser.GameObjects.Image | undefined;
     let ruinLockSprite: Phaser.GameObjects.Image | undefined;
     let ruinGlow: Phaser.GameObjects.Arc | undefined;
@@ -1002,9 +1166,15 @@ export class PhaserGameScene extends Phaser.Scene {
         .circle(savedRuin.x, savedRuin.y, 64, savedRuin.opened ? 0x10b981 : 0xf59e0b, 0.1)
         .setStrokeStyle(2, savedRuin.opened ? 0x34d399 : 0xfbbf24, 0.45)
         .setDepth(2.5);
+      const vKey = `tex_ruin_${savedRuin.opened ? 'opened' : 'locked'}_v${ruinVariant}`;
+      const rKey = this.textures.exists(vKey)
+        ? vKey
+        : savedRuin.opened
+          ? 'tex_ruin_opened'
+          : 'tex_ruin_locked';
       ruinSprite = this.add
-        .image(savedRuin.x, savedRuin.y, savedRuin.opened ? 'tex_ruin_opened' : 'tex_ruin_locked')
-        .setDisplaySize(106, 106)
+        .image(savedRuin.x, savedRuin.y, rKey)
+        .setDisplaySize(128, 128)
         .setDepth(savedRuin.opened ? 3 : this.yDepth(savedRuin.y));
       ruinLockSprite = this.add
         .image(savedRuin.x, savedRuin.y - 28, 'tex_lock_icon')
@@ -1090,9 +1260,13 @@ export class PhaserGameScene extends Phaser.Scene {
     const vis: LoadedChunkVisuals = {
       data,
       groundTile,
+      groundBlendTile,
       ambientGraphics,
       envOverlayGraphics,
+      dirtPathSprites,
+      forestDetailSprites,
       obstacleSprites,
+      ruinVariant,
       ruinSprite,
       ruinLockSprite,
       ruinGlow,
@@ -1104,7 +1278,7 @@ export class PhaserGameScene extends Phaser.Scene {
       buildingDoorGlow,
     };
     this.loadedChunks.set(data.key, vis);
-    this.renderChunkEnvironmentOverlay(vis, this.currentEnvironment);
+    this.renderChunkEnvironmentOverlay(vis, this.currentEnvironment, true);
   }
 
   private getActiveObstacles(): ObstacleRect[] {
@@ -1138,7 +1312,7 @@ export class PhaserGameScene extends Phaser.Scene {
 
     const wave = this.stageConfig.waves[this.currentWaveIdx];
     this.bridge.onToast(
-      `W${wave.waveNumber}/${this.stageConfig.waves.length}`,
+      `${wave.waveNumber}/${this.stageConfig.waves.length}`,
       'info',
       'info',
       `wave_${wave.waveNumber}`
@@ -1182,7 +1356,7 @@ export class PhaserGameScene extends Phaser.Scene {
       .setDisplaySize(cfg.radius * 2.1, cfg.radius * 2.1)
       .setDepth(9);
 
-    const displayPx = cfg.isBoss ? Math.round(cfg.radius * 3.25) : Math.round(cfg.radius * 3.2);
+    const displayPx = cfg.isBoss ? Math.round(cfg.radius * 3.65) : Math.round(cfg.radius * 3.65);
     const sprite = this.add
       .sprite(x, y, `sheet_enemy_${cfg.id}`, 0)
       .setDisplaySize(displayPx, displayPx)
@@ -1314,6 +1488,32 @@ export class PhaserGameScene extends Phaser.Scene {
       const moved = Phaser.Math.Distance.Between(this.startOriginX, this.startOriginY, this.playerSprite.x, this.playerSprite.y);
       if (moved > 32) {
         this.completeTutorialStep('move');
+      }
+    }
+
+    if (this.weatherTransition.active) {
+      this.weatherTransition = stepWeatherTransition(this.weatherTransition, dt);
+      const t = this.weatherTransition.easedProgress;
+      this.weatherOverlayAccumMs += dtMs;
+      const shouldRedrawOverlay = this.weatherOverlayAccumMs >= 70 || !this.weatherTransition.active;
+      if (shouldRedrawOverlay) {
+        this.weatherOverlayAccumMs = 0;
+      }
+
+      audioSystem.setEnvironmentTransition(
+        this.weatherTransition.fromEnv,
+        this.weatherTransition.toEnv,
+        t,
+        !this.activeInterior
+      );
+
+      for (const vis of this.loadedChunks.values()) {
+        this.renderChunkEnvironmentOverlay(vis, this.weatherTransition.toEnv, shouldRedrawOverlay);
+      }
+
+      if (!this.weatherTransition.active) {
+        this.currentEnvironment = this.weatherTransition.toEnv;
+        audioSystem.setEnvironmentAudio(this.currentEnvironment, !this.activeInterior);
       }
     }
 
@@ -1473,25 +1673,28 @@ export class PhaserGameScene extends Phaser.Scene {
           this.playerWeaponSprite.setTexture(wKey);
         }
 
+        const [wSx, wSy] = this.getHeldWeaponScale(save.equippedWeaponId);
+        const perpX = Math.cos(this.playerAimAngle + Math.PI * 0.5) * 4;
+        const perpY = Math.sin(this.playerAimAngle + Math.PI * 0.5) * 4;
+
         if (this.isReloading && !this.activeInterior) {
           // Real reload animation synchronized strictly to reloadElapsed / reloadTime (0..1)
           const ratio = Math.min(1, this.reloadElapsed / Math.max(0.15, this.stats.reloadTime));
           const reloadArc = Math.sin(ratio * Math.PI);
-          const forwardReach = 14 - reloadArc * 5;
+          const forwardReach = 12 - reloadArc * 4;
           this.playerWeaponSprite.setVisible(true);
           this.playerWeaponSprite.setPosition(
-            this.playerSprite.x + Math.cos(this.playerAimAngle) * forwardReach,
-            this.playerSprite.y + Math.sin(this.playerAimAngle) * forwardReach
+            this.playerSprite.x + Math.cos(this.playerAimAngle) * forwardReach + perpX,
+            this.playerSprite.y + Math.sin(this.playerAimAngle) * forwardReach + perpY
           );
           this.playerWeaponSprite.setRotation(this.playerAimAngle - reloadArc * 0.54);
-          this.playerWeaponSprite.setScale(1 - reloadArc * 0.08, 1);
+          this.playerWeaponSprite.setScale(wSx * (1 - reloadArc * 0.08), wSy);
           this.playerWeaponSprite.setAlpha(0.78 + 0.22 * Math.cos(ratio * Math.PI * 2));
           this.playerWeaponSprite.setDepth(this.playerSprite.depth + 0.05);
 
-          // Animated plasma cell dropping out and sliding cleanly back into receiver
           if (this.reloadMagSprite) {
             const perpAngle = this.playerAimAngle + Math.PI * 0.5;
-            const slideDist = ratio < 0.5 ? (ratio / 0.5) * 16 : ((1 - ratio) / 0.5) * 16;
+            const slideDist = ratio < 0.5 ? (ratio / 0.5) * 14 : ((1 - ratio) / 0.5) * 14;
             this.reloadMagSprite
               .setVisible(true)
               .setPosition(
@@ -1503,15 +1706,15 @@ export class PhaserGameScene extends Phaser.Scene {
           }
         } else {
           this.reloadMagSprite?.setVisible(false);
-          const forwardReach = Math.max(4, 14 - this.recoilKick * 1.15);
+          const forwardReach = Math.max(4, 12 - this.recoilKick * 0.85);
           this.playerWeaponSprite.setVisible(!this.activeInterior);
           this.playerWeaponSprite.setPosition(
-            this.playerSprite.x + Math.cos(this.playerAimAngle) * forwardReach,
-            this.playerSprite.y + Math.sin(this.playerAimAngle) * forwardReach
+            this.playerSprite.x + Math.cos(this.playerAimAngle) * forwardReach + perpX,
+            this.playerSprite.y + Math.sin(this.playerAimAngle) * forwardReach + perpY
           );
-          this.playerWeaponSprite.setRotation(this.playerAimAngle - kickRatio * 0.16);
+          this.playerWeaponSprite.setRotation(this.playerAimAngle - kickRatio * 0.14);
           this.playerWeaponSprite.setDepth(this.playerSprite.depth + 0.05);
-          this.playerWeaponSprite.setScale(1 - kickRatio * 0.15, 1 + kickRatio * 0.1);
+          this.playerWeaponSprite.setScale(wSx * (1 - kickRatio * 0.14), wSy * (1 + kickRatio * 0.08));
           this.playerWeaponSprite.setAlpha(1);
         }
       }
@@ -1532,7 +1735,9 @@ export class PhaserGameScene extends Phaser.Scene {
       idleVarActive: this.playerIdleVarTimer > 0,
     });
 
-    const animKey = `alien_${state}`;
+    const sheetKey = this.playerSprite.texture.key;
+    const perSheetAnim = `${sheetKey}_${state}`;
+    const animKey = this.anims.exists(perSheetAnim) ? perSheetAnim : `alien_${state}`;
     if (this.anims.exists(animKey) && this.playerSprite.anims.currentAnim?.key !== animKey) {
       this.playerSprite.play(animKey, true);
     }
@@ -1586,7 +1791,7 @@ export class PhaserGameScene extends Phaser.Scene {
   private updateTargeting(obstacles: ObstacleRect[]) {
     const save = this.bridge.getSaveData();
     const priority = save.settings.targetPriority;
-    const envProfile = getEnvironmentProfile(this.currentEnvironment);
+    const envProfile = this.getEffectiveEnvProfile();
     const maxRange = this.stats.effectiveRange * envProfile.playerSightScale;
 
     const isValid = (e: ActiveEnemy | null, rangeFactor = 1.0): e is ActiveEnemy => {
@@ -1705,8 +1910,11 @@ export class PhaserGameScene extends Phaser.Scene {
                 : 5.5;
     this.recoilKick = Math.min(16, recoilImpulse);
 
-    const muzzleX = this.playerSprite.x + Math.cos(angle) * (wep.barrelLength + 10 - this.recoilKick * 0.35);
-    const muzzleY = this.playerSprite.y + Math.sin(angle) * (wep.barrelLength + 10 - this.recoilKick * 0.35);
+    const perpX = Math.cos(angle + Math.PI * 0.5) * 4;
+    const perpY = Math.sin(angle + Math.PI * 0.5) * 4;
+    const barrelReach = Math.min(44, Math.max(24, wep.barrelLength * 0.65 + 14));
+    const muzzleX = this.playerSprite.x + Math.cos(angle) * (barrelReach - this.recoilKick * 0.35) + perpX;
+    const muzzleY = this.playerSprite.y + Math.sin(angle) * (barrelReach - this.recoilKick * 0.35) + perpY;
 
     for (let p = 0; p < pellets; p++) {
       const spread = (Math.random() - 0.5) * 2 * maxSpread;
@@ -2038,7 +2246,7 @@ export class PhaserGameScene extends Phaser.Scene {
   }
 
   private updateEnemies(dt: number, obstacles: ObstacleRect[]) {
-    const envProfile = getEnvironmentProfile(this.currentEnvironment);
+    const envProfile = this.getEffectiveEnvProfile();
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (!e.alive) {
@@ -2088,7 +2296,7 @@ export class PhaserGameScene extends Phaser.Scene {
       if (e.cfg.isBoss) {
         if (e.health < e.maxHealth * 0.5 && e.phase === 1) {
           e.phase = 2;
-          this.bridge.onToast('II', 'warning', 'boss', 'boss_phase2');
+          this.bridge.onToast('2', 'warning', 'boss', 'boss_phase2');
           this.shakeIntensity = Math.max(this.shakeIntensity, 7);
         }
         if (e.specialCooldown <= 0) {
@@ -2950,7 +3158,8 @@ export class PhaserGameScene extends Phaser.Scene {
       r.discovered = true;
       this.persistentRuins.set(r.id, r);
       const vis = this.loadedChunks.get(r.chunkKey);
-      vis?.ruinSprite?.setTexture('tex_ruin_opened').setDepth(3);
+      const openKey = `tex_ruin_opened_v${vis?.ruinVariant ?? 0}`;
+      vis?.ruinSprite?.setTexture(this.textures.exists(openKey) ? openKey : 'tex_ruin_opened').setDepth(3);
       vis?.ruinLockSprite?.setVisible(false);
       vis?.ruinGlow?.setFillStyle(0x10b981, 0.1).setStrokeStyle(2, 0x34d399, 0.55);
 
@@ -3049,7 +3258,10 @@ export class PhaserGameScene extends Phaser.Scene {
     const save = this.bridge.getSaveData();
     this.weatherGraphics.clear();
     this.nightOverlay.clear();
-    if (this.activeInterior) return;
+    if (this.activeInterior) {
+      this.fogVignetteSprite?.setVisible(false);
+      return;
+    }
 
     const w = this.scale.width;
     const h = this.scale.height;
@@ -3060,89 +3272,128 @@ export class PhaserGameScene extends Phaser.Scene {
     const top = -(spanH - h) * 0.5;
     const cx = w * 0.5;
     const cy = h * 0.5;
-    const profile = getEnvironmentProfile(this.currentEnvironment);
+    const trans = this.weatherTransition;
+    const isBlending = trans.active;
+    const profile = this.getEffectiveEnvProfile();
 
-    // Subtle atmospheric screen tint
-    if (profile.ambientOverlayAlpha > 0.01) {
+    // Subtle atmospheric screen tint (interpolated smoothly)
+    if (profile.ambientOverlayAlpha > 0.004) {
       this.weatherGraphics.fillStyle(profile.ambientOverlayColor, profile.ambientOverlayAlpha);
       this.weatherGraphics.fillRect(left - 4, top - 4, spanW + 8, spanH + 8);
     }
 
-    // Radial visibility occlusion vignette during dense fog or blizzard snow
-    if (profile.fogDensity > 0.15) {
-      const clearRadius = Math.min(spanW, spanH) * (0.2 + profile.playerSightScale * 0.34);
-      const maxRadius = Math.hypot(spanW * 0.56, spanH * 0.56);
-      const bands = 7;
-      const stepR = Math.max(20, (maxRadius - clearRadius) / bands);
-      const maskColor = this.currentEnvironment === 'winter_snow' ? 0xdbeafe : 0x64748b;
-      for (let b = 0; b < bands; b++) {
-        const ringR = clearRadius + stepR * (b + 0.5);
-        const alpha = Math.min(0.66, profile.fogDensity * 0.58 * ((b + 1) / bands));
-        this.nightOverlay.lineStyle(stepR + 4, maskColor, alpha);
-        this.nightOverlay.strokeCircle(cx, cy, ringR);
-      }
+    // Smooth radial visibility occlusion vignette during dense fog or blizzard snow
+    if (profile.fogDensity > 0.04 && this.fogVignetteSprite && this.textures.exists('tex_fog_vignette')) {
+      const fromVignetteCol = trans.fromEnv === 'winter_snow' ? 0xcbd5e1 : 0x475569;
+      const toVignetteCol = trans.toEnv === 'winter_snow' ? 0xcbd5e1 : 0x475569;
+      const maskColor = isBlending
+        ? lerpColorHex(fromVignetteCol, toVignetteCol, trans.easedProgress)
+        : this.currentEnvironment === 'winter_snow'
+          ? 0xcbd5e1
+          : 0x475569;
+      this.fogVignetteSprite
+        .setVisible(true)
+        .setPosition(cx, cy)
+        .setDisplaySize(spanW * 1.12, spanH * 1.12)
+        .setTint(maskColor)
+        .setAlpha(Math.min(0.56, profile.fogDensity * 0.48));
+    } else {
+      this.fogVignetteSprite?.setVisible(false);
     }
 
-    if (!save.settings.weatherEffectsEnabled) return;
+    if (!save.settings.weatherEffectsEnabled) {
+      for (const puff of this.fogPuffSprites) puff.setVisible(false);
+      return;
+    }
 
     const qualityCount = save.settings.graphicsQuality === 'low' ? 32 : save.settings.graphicsQuality === 'medium' ? 56 : 86;
 
-    if (profile.particleKind === 'rain') {
-      this.weatherGraphics.lineStyle(1.4 / zoom, 0x7dd3fc, 0.32);
-      for (let i = 0; i < qualityCount; i++) {
-        const p = this.weatherParticles[i];
+    const fromProfile = getEnvironmentProfile(trans.fromEnv);
+    const toProfile = getEnvironmentProfile(trans.toEnv);
+    const layers: Array<{ envProfile: EnvironmentProfile; weight: number }> = isBlending
+      ? [
+          { envProfile: fromProfile, weight: 1 - trans.easedProgress },
+          { envProfile: toProfile, weight: trans.easedProgress },
+        ]
+      : [{ envProfile: profile, weight: 1 }];
+
+    // Advance particle pool once per frame using blended wind speed
+    const activeCount = qualityCount;
+    for (let i = 0; i < activeCount; i++) {
+      const p = this.weatherParticles[i];
+      if (profile.particleKind === 'rain') {
         p.x -= p.speed * 0.28 * dt;
         p.y += p.speed * 1.1 * dt;
-        if (p.y > top + spanH + 20) {
-          p.y = top - 20;
-          p.x = left + Math.random() * (spanW + 180);
-        }
-        if (p.x < left - 40) p.x += spanW + 140;
-        if (p.x > left + spanW + 180) p.x = left + Math.random() * spanW;
-        this.weatherGraphics.lineBetween(p.x, p.y, p.x - 5, p.y + p.len);
-      }
-    } else if (profile.particleKind === 'snow') {
-      this.weatherGraphics.fillStyle(0xf1f5f9, 0.55);
-      for (let i = 0; i < qualityCount; i++) {
-        const p = this.weatherParticles[i];
+      } else if (profile.particleKind === 'snow') {
         p.x += (Math.sin(this.stageElapsedSec * 1.4 + p.drift) * 28 - 46 * profile.blizzardWindFactor) * dt;
         p.y += (82 + (p.speed % 55)) * dt;
-        if (p.y > top + spanH + 15) {
-          p.y = top - 10;
-          p.x = left + Math.random() * spanW;
-        }
-        if (p.x < left - 15) p.x += spanW + 25;
-        if (p.x > left + spanW + 15) p.x = left + Math.random() * spanW;
-        this.weatherGraphics.fillCircle(p.x, p.y, p.size / zoom);
-      }
-    } else if (profile.particleKind === 'fog') {
-      const fogPuffs = Math.min(28, Math.round(qualityCount * 0.4));
-      this.weatherGraphics.fillStyle(0xcbd5e1, 0.12);
-      for (let i = 0; i < fogPuffs; i++) {
-        const p = this.weatherParticles[i];
-        p.x += (22 + (i % 5) * 6) * dt;
-        p.y += Math.sin(this.stageElapsedSec * 0.5 + p.drift) * 10 * dt;
-        if (p.x > left + spanW + 120) p.x = left - 120;
-        if (p.y < top - 40 || p.y > top + spanH + 40) p.y = top + Math.random() * spanH;
-        this.weatherGraphics.fillEllipse(p.x, p.y, 130 / zoom, 56 / zoom);
-      }
-    } else {
-      // Spring petals, Summer warm pollen, Autumn leaves
-      const col =
-        profile.particleKind === 'petals' ? 0xf9a8d4 : profile.particleKind === 'pollen' ? 0xfde047 : 0xfb923c;
-      const alpha = profile.particleKind === 'pollen' ? 0.34 : 0.45;
-      const count = Math.round(qualityCount * 0.55);
-      this.weatherGraphics.fillStyle(col, alpha);
-      for (let i = 0; i < count; i++) {
-        const p = this.weatherParticles[i];
+      } else if (profile.particleKind === 'fog') {
+        p.x += (18 + (i % 5) * 5) * dt;
+        p.y += Math.sin(this.stageElapsedSec * 0.45 + p.drift) * 8 * dt;
+      } else {
         p.x += Math.sin(this.stageElapsedSec + p.drift) * 26 * dt;
         p.y += (profile.particleKind === 'leaves' ? 58 : 34) * dt;
-        if (p.y > top + spanH + 15) {
-          p.y = top - 12;
-          p.x = left + Math.random() * spanW;
+      }
+
+      if (p.y > top + spanH + 24) {
+        p.y = top - 16;
+        p.x = left + Math.random() * (spanW + 120);
+      }
+      if (p.x < left - 180) p.x += spanW + 220;
+      if (p.x > left + spanW + 180) p.x = left - 120;
+    }
+
+    // Fog puff sprites smoothed by total fog layer weight
+    const fogLayerWeight = layers.reduce(
+      (sum, l) => sum + (l.envProfile.particleKind === 'fog' ? l.weight : 0),
+      0
+    );
+    if (fogLayerWeight > 0.02) {
+      const fogPuffs = Math.min(this.fogPuffSprites.length, save.settings.graphicsQuality === 'low' ? 6 : 12);
+      for (let i = 0; i < this.fogPuffSprites.length; i++) {
+        const puff = this.fogPuffSprites[i];
+        if (i >= fogPuffs) {
+          puff.setVisible(false);
+          continue;
         }
-        if (p.x < left - 15 || p.x > left + spanW + 15) p.x = left + Math.random() * spanW;
-        this.weatherGraphics.fillEllipse(p.x, p.y, (p.size * 1.4) / zoom, (p.size * 0.85) / zoom);
+        const p = this.weatherParticles[i];
+        puff
+          .setVisible(true)
+          .setPosition(p.x, p.y)
+          .setDisplaySize((320 + (i % 3) * 90) / zoom, (170 + (i % 4) * 45) / zoom)
+          .setAlpha(0.14 * fogLayerWeight);
+      }
+    } else {
+      for (const puff of this.fogPuffSprites) puff.setVisible(false);
+    }
+
+    // Draw fading-out and fading-in weather particles cleanly
+    for (const layer of layers) {
+      if (layer.weight <= 0.02) continue;
+      const kind = layer.envProfile.particleKind;
+      if (kind === 'fog') continue;
+
+      if (kind === 'rain') {
+        this.weatherGraphics.lineStyle(1.4 / zoom, 0x7dd3fc, 0.34 * layer.weight);
+        for (let i = 0; i < qualityCount; i++) {
+          const p = this.weatherParticles[i];
+          this.weatherGraphics.lineBetween(p.x, p.y, p.x - 5, p.y + p.len);
+        }
+      } else if (kind === 'snow') {
+        this.weatherGraphics.fillStyle(0xf1f5f9, 0.56 * layer.weight);
+        for (let i = 0; i < qualityCount; i++) {
+          const p = this.weatherParticles[i];
+          this.weatherGraphics.fillCircle(p.x, p.y, p.size / zoom);
+        }
+      } else {
+        const col = kind === 'petals' ? 0xf9a8d4 : kind === 'pollen' ? 0xfde047 : 0xfb923c;
+        const alpha = (kind === 'pollen' ? 0.34 : 0.45) * layer.weight;
+        const count = Math.round(qualityCount * 0.55);
+        this.weatherGraphics.fillStyle(col, alpha);
+        for (let i = 0; i < count; i++) {
+          const p = this.weatherParticles[i];
+          this.weatherGraphics.fillEllipse(p.x, p.y, (p.size * 1.4) / zoom, (p.size * 0.85) / zoom);
+        }
       }
     }
   }
@@ -3267,7 +3518,7 @@ export class PhaserGameScene extends Phaser.Scene {
         }
       : null;
 
-    const envProfile = getEnvironmentProfile(this.currentEnvironment);
+    const envProfile = this.getEffectiveEnvProfile();
     const activeEventInfo = this.getActiveEventHudInfo();
     const minimapRange = Math.max(this.stats.detectionRange * 1.5, 1150);
 
@@ -3286,7 +3537,11 @@ export class PhaserGameScene extends Phaser.Scene {
       remainingMissionEnemies: missionLiving.length,
       timeRemainingSec: Math.ceil(this.timeRemainingSec),
       biome: this.stageConfig.biome,
-      weather: this.currentEnvironment,
+      weather: this.weatherTransition.active
+        ? this.weatherTransition.easedProgress >= 0.5
+          ? this.weatherTransition.toEnv
+          : this.weatherTransition.fromEnv
+        : this.currentEnvironment,
       visibilityPct: Math.round(envProfile.playerSightScale * 100),
       bossActive: Boolean(boss),
       bossName: boss ? (t.catalog.enemies[boss.cfg.id] ?? boss.cfg.name) : '',

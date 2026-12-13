@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { CAMPAIGN_REGIONS, LEVELS_PER_REGION, buildCampaignStageConfig, isRegionUnlocked, isStageUnlocked } from '../src/data/campaign';
-import { instantiateEquipment, previewFusionResult } from '../src/data/equipment';
+import { findAutoMergeGroups, instantiateEquipment, previewFusionResult } from '../src/data/equipment';
 import { WEAPONS_CATALOG } from '../src/data/weapons';
 import {
   ENEMY_ANIM_SPECS,
@@ -22,10 +22,13 @@ import {
 import {
   ENVIRONMENT_PROFILES,
   SEASON_ENVIRONMENTS,
+  createWeatherTransition,
   getSeasonalBuildingKey,
   getSeasonalGroundKey,
   getSeasonalObstacleKey,
+  interpolateEnvironmentProfile,
   selectNextWaveEnvironment,
+  stepWeatherTransition,
 } from '../src/systems/environmentSystem';
 import { createInitialSaveData, migrateSaveData } from '../src/systems/persistence';
 import { MAX_INVENTORY_SLOTS, applyImmediateLoot, hasInventoryCapacity } from '../src/systems/rewardSettlement';
@@ -451,5 +454,84 @@ test('TitleScreen, CombatHUD, MobileControls, and PhaserGameScene enforce icon-o
   assert.match(sceneSrc, /shouldEnemyPursuePlayer/);
   assert.match(sceneSrc, /computeObstacleAvoidanceAngle/);
 });
+
+test('findAutoMergeGroups matches exact 3-of-a-kind unlocked unequipped items cleanly without duplicates', () => {
+  const eqEquipped = instantiateEquipment('std_helmet', 'Common', 1);
+  const eqLocked = { ...instantiateEquipment('std_helmet', 'Common', 1), locked: true };
+  const c1 = instantiateEquipment('std_helmet', 'Common', 1);
+  const c2 = instantiateEquipment('std_helmet', 'Common', 1);
+  const c3 = instantiateEquipment('std_helmet', 'Common', 1);
+  const c4 = instantiateEquipment('std_helmet', 'Common', 1);
+  const r1 = instantiateEquipment('assault_vest', 'Rare', 2);
+  const r2 = instantiateEquipment('assault_vest', 'Rare', 2);
+  const r3 = instantiateEquipment('assault_vest', 'Rare', 2);
+
+  const inventory = [eqEquipped, eqLocked, c1, c2, c3, c4, r1, r2, r3];
+  const batches = findAutoMergeGroups(inventory, { helmet: eqEquipped.instanceId });
+
+  assert.equal(batches.length, 2);
+  // Lowest rarity first (Common before Rare)
+  assert.equal(batches[0].rarity, 'Common');
+  assert.equal(batches[0].preview.rarity, 'Uncommon');
+  assert.equal(batches[0].costCoins, 0);
+  assert.equal(batches[1].rarity, 'Rare');
+  assert.equal(batches[1].preview.rarity, 'Epic');
+
+  // Ensure neither equipped nor locked items nor duplicate instance IDs appear
+  const usedIds = batches.flatMap((b) => b.itemIds);
+  assert.equal(new Set(usedIds).size, 6);
+  assert.equal(usedIds.includes(eqEquipped.instanceId), false);
+  assert.equal(usedIds.includes(eqLocked.instanceId), false);
+});
+
+test('weather transitions ease smoothly over ~6.5s and forest chunks produce trails & vegetation details', () => {
+  const wt = createWeatherTransition('summer', 'heavy_rain', 6.5);
+  assert.equal(wt.active, true);
+  assert.equal(wt.easedProgress, 0);
+
+  const mid = stepWeatherTransition(wt, 3.25);
+  assert.equal(mid.active, true);
+  assert.ok(mid.easedProgress > 0.45 && mid.easedProgress < 0.55);
+  const midProfile = interpolateEnvironmentProfile('summer', 'heavy_rain', mid.easedProgress);
+  assert.ok(midProfile.wetnessSheen > 0.3 && midProfile.wetnessSheen < 0.9);
+  assert.ok(midProfile.playerSightScale < ENVIRONMENT_PROFILES.summer.playerSightScale);
+  assert.ok(midProfile.playerSightScale > ENVIRONMENT_PROFILES.heavy_rain.playerSightScale);
+
+  const end = stepWeatherTransition(mid, 4.0);
+  assert.equal(end.active, false);
+  assert.equal(end.easedProgress, 1);
+
+  let detailTotal = 0;
+  let pathTotal = 0;
+  for (let cx = -2; cx <= 2; cx++) {
+    for (let cy = -2; cy <= 2; cy++) {
+      const ch = generateChunk(98765, cx, cy, 'forest', new Set(), new Set(), new Set(), new Set());
+      detailTotal += ch.forestDetails.length;
+      pathTotal += ch.dirtPaths.length;
+    }
+  }
+  assert.ok(detailTotal > 100, `Expected rich forest floor details, got ${detailTotal}`);
+  assert.ok(pathTotal > 5, `Expected organic dirt trails across forest chunks, got ${pathTotal}`);
+});
+
+test('Store uses ShoppingCart icon, Settings shows aim explanation, and ProfileModal renders readable Auth UI', () => {
+  const titleSrc = fs.readFileSync(path.resolve('src/components/TitleScreen.tsx'), 'utf8');
+  const storeSrc = fs.readFileSync(path.resolve('src/components/StoreModal.tsx'), 'utf8');
+  assert.match(titleSrc, /icon:\s*ShoppingCart/);
+  assert.match(storeSrc, /<ShoppingCart\b/);
+
+  const settingsSrc = fs.readFileSync(path.resolve('src/components/SettingsModal.tsx'), 'utf8');
+  assert.match(settingsSrc, /t\.settings\.aimExplanation/);
+
+  const profileSrc = fs.readFileSync(path.resolve('src/components/ProfileModal.tsx'), 'utf8');
+  assert.match(profileSrc, /auth-email-input/);
+  assert.match(profileSrc, /auth-password-input/);
+  assert.match(profileSrc, /t\.profile\.authGoogleBtn/);
+
+  const armorySrc = fs.readFileSync(path.resolve('src/components/ArmoryModal.tsx'), 'utf8');
+  assert.match(armorySrc, /findAutoMergeGroups/);
+  assert.match(armorySrc, /t\.armory\.autoMergeConfirm/);
+});
+
 
 

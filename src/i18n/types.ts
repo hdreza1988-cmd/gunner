@@ -175,6 +175,15 @@ export interface TranslationBundle {
     statReload: string;
     statAccuracy: string;
     statCrit: string;
+    autoMergeBtn: string;
+    autoMergeNoMatch: string;
+    autoMergePreviewTitle: string;
+    autoMergeConfirm: string;
+    autoMergeWarning: string;
+    autoMergeCost: string;
+    autoMergeInputs: string;
+    autoMergeOutputs: string;
+    autoMergeZeroCost: string;
   };
   store: {
     title: string;
@@ -228,6 +237,25 @@ export interface TranslationBundle {
     detailedStatsTitle: string;
     careerTitle: string;
     playerIdLabel: string;
+    authSignInTab: string;
+    authSignUpTab: string;
+    authResetTab: string;
+    authEmailLabel: string;
+    authPasswordLabel: string;
+    authSignInBtn: string;
+    authCreateAccountBtn: string;
+    authSendResetBtn: string;
+    authForgotPassword: string;
+    authOrDivider: string;
+    authGoogleBtn: string;
+    authResetSent: string;
+    authVerifyPrompt: string;
+    authResendVerifyBtn: string;
+    authRefreshVerifyBtn: string;
+    authVerifiedBadge: string;
+    authUnverifiedBadge: string;
+    authStatusSignedIn: string;
+    authStatusGuest: string;
   };
   records: {
     title: string;
@@ -282,6 +310,7 @@ export interface TranslationBundle {
     languageDesc: string;
     autoDetected: string;
     targetingTitle: string;
+    aimExplanation: string;
     mobileTitle: string;
     restoreLayout: string;
     dragPadHint: string;

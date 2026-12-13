@@ -1,4 +1,4 @@
-import { Maximize2, RotateCw } from 'lucide-react';
+import { Check, Maximize2, RotateCw, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getTranslations } from '../i18n';
 import { tryEnterImmersiveFullscreen, isMobileLikeViewport, isPortraitViewport, tryLockLandscape } from '../systems/orientation';
@@ -37,7 +37,6 @@ export function PortraitFallback({ language }: PortraitFallbackProps) {
     };
   }, []);
 
-  // Attempt automatic orientation lock once on mobile when first mounted
   useEffect(() => {
     if (isMobileLikeViewport()) {
       tryLockLandscape().catch(() => {});
@@ -56,45 +55,41 @@ export function PortraitFallback({ language }: PortraitFallbackProps) {
   return (
     <div
       dir={t.meta.dir}
-      className="fixed inset-0 z-[100] bg-[#091326]/96 overflow-y-auto flex items-center justify-center p-5 safe-area-overlay"
+      className="fixed inset-0 z-[100] bg-[#06080c]/96 overflow-y-auto flex items-center justify-center p-5 safe-area-overlay"
       role="dialog"
       aria-modal="true"
       aria-label={t.orientation.title}
     >
-      <div className="w-full max-w-sm bg-[#101d36] border-2 border-cyan-400/75 rounded-xl p-6 text-center space-y-4 shadow-2xl my-auto">
-        <div className="w-14 h-14 mx-auto rounded-full bg-cyan-500/15 border-2 border-cyan-400/60 flex items-center justify-center text-cyan-300">
-          <RotateCw className="w-7 h-7 animate-pulse" />
+      <div className="w-full max-w-xs scifi-panel border-2 border-slate-600/65 rounded-xl p-6 text-center space-y-5 shadow-2xl my-auto">
+        <div className="flex items-center justify-center gap-3">
+          <div className="w-12 h-16 rounded-lg border-2 border-slate-600/70 bg-[#0b0e14] flex items-center justify-center text-slate-400">
+            <Smartphone className="w-6 h-6" />
+          </div>
+          <RotateCw
+            className={`w-7 h-7 ${lockAttemptedMsg ? 'text-amber-400' : 'text-sky-400'} animate-pulse`}
+          />
+          <div className="w-16 h-12 rounded-lg border-2 border-sky-400/75 bg-[#0b0e14] flex items-center justify-center text-sky-300 shadow-[0_0_14px_rgba(56,189,248,0.2)]">
+            <Smartphone className="w-6 h-6 rotate-90" />
+          </div>
         </div>
 
-        <div className="space-y-1.5">
-          <h2 className="font-display text-xl font-bold text-slate-100">{t.orientation.title}</h2>
-          <p className="text-xs text-slate-300 leading-relaxed">{t.orientation.subtitle}</p>
-        </div>
-
-        <p
-          className={`text-[11px] leading-relaxed bg-[#091326] border-2 rounded-lg p-3 transition-colors ${
-            lockAttemptedMsg ? 'border-cyan-400/80 text-cyan-200 font-medium' : 'border-cyan-500/30 text-slate-300'
-          }`}
-        >
-          {t.orientation.browserNote}
-        </p>
-
-        <div className="space-y-2 pt-1">
+        <div className="flex items-center justify-center gap-3">
           <button
             type="button"
             onClick={handleLockClick}
-            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-2 border-slate-950 shadow-[0_3px_0_#083344] font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+            aria-label={t.orientation.lockLandscapeBtn}
+            className="flex-1 min-h-[48px] py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 border-2 border-slate-950 shadow-[0_3px_0_#451a03] flex items-center justify-center cursor-pointer"
           >
-            <Maximize2 className="w-4 h-4" />
-            <span>{t.orientation.lockLandscapeBtn}</span>
+            <Maximize2 className="w-5 h-5" />
           </button>
 
           <button
             type="button"
             onClick={() => setDismissed(true)}
-            className="w-full min-h-[44px] py-2 px-4 rounded-xl bg-[#091326] hover:bg-[#16284a] border border-cyan-500/35 text-slate-200 text-xs font-medium cursor-pointer"
+            aria-label={t.orientation.continueAnywayBtn}
+            className="min-w-[56px] min-h-[48px] py-3 px-4 rounded-xl bg-[#0e131b] hover:bg-[#1a2230] border-2 border-slate-600/60 text-slate-200 flex items-center justify-center cursor-pointer"
           >
-            {t.orientation.continueAnywayBtn}
+            <Check className="w-5 h-5" />
           </button>
         </div>
       </div>

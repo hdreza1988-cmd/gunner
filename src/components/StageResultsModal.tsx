@@ -1,7 +1,33 @@
-import { ArrowLeft, ArrowRight, RotateCcw, Shield } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Award,
+  Clock,
+  Crown,
+  Flag,
+  Home,
+  Hourglass,
+  Play,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldX,
+  Skull,
+  Sword,
+  Trophy,
+  Zap,
+} from 'lucide-react';
 import { RARITY_COLORS } from '../data/equipment';
-import { getLocalizedStageTitle, getTranslations } from '../i18n';
+import { getTranslations } from '../i18n';
 import { LanguageCode, StageResult } from '../types/game';
+import {
+  SciFiCoinIcon,
+  SciFiCrestIcon,
+  SciFiGemIcon,
+  SciFiMaterialsIcon,
+  SciFiSetBadgeIcon,
+  SciFiSlotIcon,
+} from './SciFiIcons';
 
 interface StageResultsModalProps {
   language: LanguageCode;
@@ -20,139 +46,168 @@ export function StageResultsModal({
 }: StageResultsModalProps) {
   const t = getTranslations(language);
   const isRtl = t.meta.dir === 'rtl';
-  const stageTitle = getLocalizedStageTitle(language, result.stageNumber);
   const fmtTime = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
   const NextArrow = isRtl ? ArrowLeft : ArrowRight;
 
   return (
-    <div dir={t.meta.dir} className="fixed inset-0 z-40 bg-[#050a14]/86 flex items-center justify-center p-2 sm:p-4 safe-area-overlay">
-      <div className="w-full max-w-2xl scifi-panel border-2 border-cyan-500/55 rounded-xl p-3 sm:p-6 space-y-3 sm:space-y-5 max-h-[94dvh] overflow-y-auto tactical-scroll">
-        {/* Header */}
-        <div className="flex items-start justify-between border-b-2 border-cyan-500/25 pb-2.5 sm:pb-4 gap-2 sm:gap-3">
-          <div>
-            <div className={`text-xs font-bold tracking-wider ${result.victory ? 'text-emerald-400' : 'text-rose-400'}`}>
-              {t.hud.stage} {result.stageNumber} · {result.victory ? t.results.accomplished : t.results.failed}
+    <div dir={t.meta.dir} className="fixed inset-0 z-40 bg-[#05070b]/88 flex items-center justify-center p-2 sm:p-4 safe-area-overlay">
+      <div className="w-full max-w-2xl scifi-panel border-2 border-slate-600/65 rounded-xl p-3 sm:p-6 space-y-3 sm:space-y-4 max-h-[94dvh] overflow-y-auto tactical-scroll">
+        {/* Header: Victory/Defeat Emblem + Stage Number + Record Badge */}
+        <div className="flex items-center justify-between border-b border-slate-700/60 pb-3 gap-3">
+          <div className="flex items-center gap-3">
+            <div
+              className={`w-12 h-12 rounded-xl border-2 flex items-center justify-center ${
+                result.victory
+                  ? 'bg-emerald-950/60 border-emerald-400/80 text-emerald-300'
+                  : 'bg-rose-950/60 border-rose-500/80 text-rose-300'
+              }`}
+            >
+              {result.victory ? <Trophy className="w-6 h-6" /> : <Skull className="w-6 h-6" />}
             </div>
-            <h2 className="font-display text-xl sm:text-3xl font-bold text-slate-100 mt-0.5 sm:mt-1">{stageTitle}</h2>
+            <div className="flex items-center gap-2 font-mono-num text-xl sm:text-2xl font-bold text-slate-100" dir="ltr">
+              <Flag className={`w-5 h-5 ${result.victory ? 'text-emerald-400' : 'text-rose-400'}`} />
+              <span>#{result.stageNumber}</span>
+            </div>
           </div>
+
           {(result.newBestStage || result.newBestScore) && (
-            <span className="text-xs font-bold text-cyan-300 shrink-0">{t.results.newRecord}</span>
+            <div className="w-10 h-10 rounded-xl bg-amber-950/60 border border-amber-400/80 text-amber-300 flex items-center justify-center shrink-0">
+              <Award className="w-5 h-5" />
+            </div>
           )}
         </div>
 
-        {/* Combat Breakdown Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 text-xs">
-          <div className="bg-[#091326] border border-cyan-500/30 rounded-lg p-3">
-            <div className="text-slate-400">{t.results.completionTime}</div>
-            <div className="text-base font-mono-num font-bold text-slate-100 mt-1" dir="ltr">
+        {/* Combat Breakdown Icon + Numeric Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 text-xs">
+          <div className="bg-[#0b0e14] border border-slate-700/60 rounded-lg p-3 flex items-center justify-between">
+            <Clock className="w-4 h-4 text-sky-400 shrink-0" />
+            <span className="text-sm sm:text-base font-mono-num font-bold text-slate-100" dir="ltr">
               {fmtTime(result.completionTimeSec)}
-            </div>
+            </span>
           </div>
-          <div className="bg-[#091326] border border-cyan-500/30 rounded-lg p-3">
-            <div className="text-slate-400">{t.results.timeRemaining}</div>
-            <div className="text-base font-mono-num font-bold text-slate-100 mt-1" dir="ltr">
+
+          <div className="bg-[#0b0e14] border border-slate-700/60 rounded-lg p-3 flex items-center justify-between">
+            <Hourglass className="w-4 h-4 text-slate-300 shrink-0" />
+            <span className="text-sm sm:text-base font-mono-num font-bold text-slate-100" dir="ltr">
               {fmtTime(result.remainingTimeSec)}
+            </span>
+          </div>
+
+          <div className="bg-[#0b0e14] border border-slate-700/60 rounded-lg p-3 flex items-center justify-between gap-2">
+            <Skull className="w-4 h-4 text-rose-400 shrink-0" />
+            <div className="flex items-center gap-1.5 font-mono-num font-bold text-slate-100" dir="ltr">
+              <span className="text-sm sm:text-base">{result.enemiesKilled}</span>
+              <span className="flex items-center gap-0.5 text-xs text-amber-300">
+                <Crown className="w-3 h-3" />
+                {result.elitesKilled}
+              </span>
             </div>
           </div>
-          <div className="bg-[#091326] border border-cyan-500/30 rounded-lg p-3">
-            <div className="text-slate-400">{t.results.hostilesKilled}</div>
-            <div className="text-base font-mono-num font-bold text-slate-100 mt-1">
-              {result.enemiesKilled} ({result.elitesKilled} {t.results.eliteUnit})
-            </div>
+
+          <div className="bg-[#0b0e14] border border-slate-700/60 rounded-lg p-3 flex items-center justify-between">
+            <Skull className="w-4 h-4 text-amber-400 shrink-0" />
+            {result.bossDefeated ? (
+              <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
+            ) : (
+              <ShieldX className="w-5 h-5 text-rose-400 shrink-0" />
+            )}
           </div>
-          <div className="bg-[#091326] border border-cyan-500/30 rounded-lg p-3">
-            <div className="text-slate-400">{t.results.bossStatus}</div>
-            <div className={`text-base font-bold mt-1 ${result.bossDefeated ? 'text-emerald-400' : 'text-rose-400'}`}>
-              {result.bossDefeated ? t.results.defeated : t.results.active}
-            </div>
+
+          <div className="bg-[#0b0e14] border border-slate-700/60 rounded-lg p-3 flex items-center justify-between">
+            <Sword className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="text-sm sm:text-base font-mono-num font-bold text-slate-100">
+              {result.damageDealt.toLocaleString()}
+            </span>
           </div>
-          <div className="bg-[#091326] border border-cyan-500/30 rounded-lg p-3">
-            <div className="text-slate-400">{t.results.damageDealt}</div>
-            <div className="text-base font-mono-num font-bold text-slate-100 mt-1">{result.damageDealt.toLocaleString()}</div>
+
+          <div className="bg-[#0b0e14] border border-slate-700/60 rounded-lg p-3 flex items-center justify-between">
+            <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+            <span className="text-sm sm:text-base font-mono-num font-bold text-rose-400">
+              {result.damageReceived.toLocaleString()}
+            </span>
           </div>
-          <div className="bg-[#091326] border border-cyan-500/30 rounded-lg p-3">
-            <div className="text-slate-400">{t.results.damageTaken}</div>
-            <div className="text-base font-mono-num font-bold text-rose-400 mt-1">{result.damageReceived.toLocaleString()}</div>
+
+          <div className="bg-[#0b0e14] border border-slate-700/60 rounded-lg p-3 flex items-center justify-between gap-1">
+            <Zap className="w-4 h-4 text-sky-400 shrink-0" />
+            <span className="text-xs sm:text-sm font-mono-num font-bold text-sky-300" dir="ltr">
+              +{result.speedBonusCoins} / +{result.speedBonusScore}
+            </span>
           </div>
-          <div className="bg-[#091326] border border-cyan-500/30 rounded-lg p-3">
-            <div className="text-slate-400">{t.results.speedBonus}</div>
-            <div className="text-base font-mono-num font-bold text-cyan-300 mt-1" dir="ltr">
-              +{result.speedBonusCoins} · +{result.speedBonusScore}
-            </div>
-          </div>
-          <div className="bg-[#091326] border border-cyan-500/30 rounded-lg p-3">
-            <div className="text-slate-400">{t.common.materials}</div>
-            <div className="text-base font-mono-num font-bold text-violet-300 mt-1">+{result.materialsEarned}</div>
+
+          <div className="bg-[#0b0e14] border border-slate-700/60 rounded-lg p-3 flex items-center justify-between">
+            <SciFiMaterialsIcon className="w-4 h-4 shrink-0" />
+            <span className="text-sm sm:text-base font-mono-num font-bold text-slate-200" dir="ltr">
+              +{result.materialsEarned}
+            </span>
           </div>
         </div>
 
-        {/* Rewards Earned */}
-        <div className="scifi-card border-2 border-cyan-500/35 rounded-xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-4 text-sm">
-          <div>
-            <span className="text-slate-400 me-2">{t.results.coinsEarned}</span>
-            <span className="font-mono-num font-bold text-amber-400">+{result.coinsEarned.toLocaleString()}</span>
+        {/* Rewards Earned Strip */}
+        <div className="scifi-card border-2 border-slate-600/60 rounded-xl p-3.5 flex flex-wrap items-center justify-around gap-4 text-sm font-mono-num" dir="ltr">
+          <div className="flex items-center gap-2">
+            <SciFiCoinIcon className="w-5 h-5 shrink-0" />
+            <span className="font-bold text-amber-400">+{result.coinsEarned.toLocaleString()}</span>
           </div>
-          <div>
-            <span className="text-slate-400 me-2">{t.results.gemsEarned}</span>
-            <span className="font-mono-num font-bold text-cyan-400">+{result.gemsEarned}</span>
+          <div className="flex items-center gap-2">
+            <SciFiGemIcon className="w-5 h-5 shrink-0" />
+            <span className="font-bold text-sky-400">+{result.gemsEarned}</span>
           </div>
-          <div>
-            <span className="text-slate-400 me-2">{t.results.scoreEarned}</span>
-            <span className="font-mono-num font-bold text-emerald-400">+{result.scoreEarned.toLocaleString()}</span>
+          <div className="flex items-center gap-2">
+            <SciFiCrestIcon className="w-5 h-5 shrink-0" />
+            <span className="font-bold text-emerald-400">+{result.scoreEarned.toLocaleString()}</span>
           </div>
         </div>
 
-        {/* Equipment Loot Recovered */}
+        {/* Equipment Loot Recovered (Icon + Rarity + Set + Power) */}
         {result.lootFound.length > 0 && (
-          <div className="space-y-2">
-            <div className="text-xs font-bold text-slate-200">{t.results.recoveredLoot}</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {result.lootFound.map((item) => (
-                <div
-                  key={item.instanceId}
-                  className="bg-[#091326] border border-cyan-500/30 rounded-lg p-2.5 flex items-center justify-between text-xs"
-                >
-                  <div>
-                    <div className="font-bold" style={{ color: RARITY_COLORS[item.rarity] }}>
-                      [{t.enums.rarities[item.rarity]}] {t.catalog.equipment[item.templateId]?.name ?? item.name}
-                    </div>
-                    <div className="text-slate-400">
-                      {t.enums.slots[item.slot]} · {t.common.power} {item.powerRating}
-                    </div>
-                  </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {result.lootFound.map((item) => (
+              <div
+                key={item.instanceId}
+                className="bg-[#0b0e14] border-2 rounded-lg p-2.5 flex items-center justify-between text-xs"
+                style={{ borderColor: RARITY_COLORS[item.rarity] }}
+              >
+                <div className="flex items-center gap-2">
+                  <SciFiSlotIcon slot={item.slot} className="w-5 h-5" color={RARITY_COLORS[item.rarity]} />
+                  <SciFiSetBadgeIcon setId={item.setId} className="w-4 h-4 shrink-0" />
                 </div>
-              ))}
-            </div>
+                <span className="flex items-center gap-1 font-mono-num font-bold text-slate-100" dir="ltr">
+                  <Zap className="w-3.5 h-3.5 text-sky-400" />
+                  {item.powerRating}
+                </span>
+              </div>
+            ))}
           </div>
         )}
 
-        {/* Actions */}
-        <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3 pt-2 border-t border-cyan-500/20">
+        {/* Icon Actions */}
+        <div className="flex items-center justify-end gap-2 sm:gap-3 pt-2 border-t border-slate-700/60">
           <button
             type="button"
             onClick={onReturnBase}
-            className="min-h-[44px] px-3.5 sm:px-4 py-2 rounded-xl bg-[#091326] hover:bg-[#182c52] border border-cyan-500/35 text-slate-100 text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer"
+            aria-label={t.results.baseBtn}
+            className="min-h-[46px] min-w-[56px] px-4 py-2 rounded-xl bg-[#0e131b] hover:bg-[#1a2230] border border-slate-500/55 text-slate-100 flex items-center justify-center cursor-pointer"
           >
-            <Shield className="w-4 h-4" />
-            <span>{t.results.baseBtn}</span>
+            <Home className="w-5 h-5" />
           </button>
           <button
             type="button"
             onClick={onRetryStage}
-            className="min-h-[44px] px-3.5 sm:px-4 py-2 rounded-xl bg-[#091326] hover:bg-[#182c52] border border-cyan-500/35 text-slate-100 text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer"
+            aria-label={t.results.replayBtn}
+            className="min-h-[46px] min-w-[56px] px-4 py-2 rounded-xl bg-[#0e131b] hover:bg-[#1a2230] border border-slate-500/55 text-slate-100 flex items-center justify-center cursor-pointer"
           >
-            <RotateCcw className="w-4 h-4" />
-            <span>{t.results.replayBtn}</span>
+            <RotateCcw className="w-5 h-5" />
           </button>
           {result.victory && (
             <button
               type="button"
               onClick={onContinueNext}
-              className="min-h-[44px] px-4 sm:px-5 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-2 border-slate-950 shadow-[0_3px_0_#083344] text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer"
+              aria-label={t.results.nextStageBtn}
+              className="min-h-[46px] px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 border-2 border-slate-950 shadow-[0_3px_0_#451a03] font-mono-num text-sm font-bold flex items-center gap-2 cursor-pointer"
+              dir="ltr"
             >
-              <span>
-                {t.results.nextStageBtn} ({result.stageNumber + 1})
-              </span>
+              <Play className="w-4 h-4 fill-slate-950" />
+              <span>#{result.stageNumber + 1}</span>
               <NextArrow className="w-4 h-4" />
             </button>
           )}

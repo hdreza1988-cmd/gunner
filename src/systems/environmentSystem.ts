@@ -6,8 +6,13 @@ export function getSeasonalGroundKey(biome: BiomeType, season: SeasonEnvironment
   return `tex_ground_${biome}_${season}`;
 }
 
-export function getSeasonalObstacleKey(kind: Exclude<ObstacleKind, 'building_solid'>, season: SeasonEnvironmentType): string {
-  return `tex_obs_${kind}_${season}`;
+export function getSeasonalObstacleKey(
+  kind: Exclude<ObstacleKind, 'building_solid'>,
+  season: SeasonEnvironmentType,
+  variant = 0
+): string {
+  const safeVariant = Math.max(0, Math.floor(variant));
+  return safeVariant > 0 ? `tex_obs_${kind}_${season}_v${safeVariant}` : `tex_obs_${kind}_${season}`;
 }
 
 export function getSeasonalBuildingKey(doorState: BuildingDoorVisualState, season: SeasonEnvironmentType): string {
@@ -152,6 +157,95 @@ export function normalizeSeasonEnvironment(weather: WeatherType | undefined): Se
 
 export function getEnvironmentProfile(weather: WeatherType | undefined): EnvironmentProfile {
   return ENVIRONMENT_PROFILES[normalizeSeasonEnvironment(weather)];
+}
+
+export function smoothstep01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+export function lerpColorHex(fromHex: number, toHex: number, t: number): number {
+  const f = Math.max(0, Math.min(1, t));
+  const r1 = (fromHex >> 16) & 0xff;
+  const g1 = (fromHex >> 8) & 0xff;
+  const b1 = fromHex & 0xff;
+  const r2 = (toHex >> 16) & 0xff;
+  const g2 = (toHex >> 8) & 0xff;
+  const b2 = toHex & 0xff;
+  const r = Math.round(r1 + (r2 - r1) * f);
+  const g = Math.round(g1 + (g2 - g1) * f);
+  const b = Math.round(b1 + (b2 - b1) * f);
+  return (r << 16) | (g << 8) | b;
+}
+
+export interface WeatherTransitionState {
+  fromEnv: SeasonEnvironmentType;
+  toEnv: SeasonEnvironmentType;
+  elapsedSec: number;
+  durationSec: number;
+  easedProgress: number; // 0..1
+  active: boolean;
+}
+
+export const DEFAULT_WEATHER_TRANSITION_DURATION_SEC = 6.5;
+
+export function createWeatherTransition(
+  fromEnv: SeasonEnvironmentType,
+  toEnv: SeasonEnvironmentType,
+  durationSec = DEFAULT_WEATHER_TRANSITION_DURATION_SEC
+): WeatherTransitionState {
+  const same = fromEnv === toEnv;
+  return {
+    fromEnv,
+    toEnv,
+    elapsedSec: same ? durationSec : 0,
+    durationSec: Math.max(0.25, durationSec),
+    easedProgress: same ? 1 : 0,
+    active: !same,
+  };
+}
+
+export function stepWeatherTransition(
+  state: WeatherTransitionState,
+  dtSec: number
+): WeatherTransitionState {
+  if (!state.active) return state;
+  const nextElapsed = Math.min(state.durationSec, state.elapsedSec + Math.max(0, dtSec));
+  const raw = Math.min(1, nextElapsed / state.durationSec);
+  const easedProgress = smoothstep01(raw);
+  const completed = raw >= 1;
+  return {
+    ...state,
+    elapsedSec: nextElapsed,
+    easedProgress,
+    active: !completed,
+  };
+}
+
+export function interpolateEnvironmentProfile(
+  fromEnv: SeasonEnvironmentType,
+  toEnv: SeasonEnvironmentType,
+  t: number
+): EnvironmentProfile {
+  const f = Math.max(0, Math.min(1, t));
+  const a = ENVIRONMENT_PROFILES[fromEnv];
+  const b = ENVIRONMENT_PROFILES[toEnv];
+  const lerp = (x: number, y: number) => x + (y - x) * f;
+  return {
+    id: f >= 0.5 ? b.id : a.id,
+    groundTint: lerpColorHex(a.groundTint, b.groundTint, f),
+    foliageTint: lerpColorHex(a.foliageTint, b.foliageTint, f),
+    structureTint: lerpColorHex(a.structureTint, b.structureTint, f),
+    ambientOverlayColor: lerpColorHex(a.ambientOverlayColor, b.ambientOverlayColor, f),
+    ambientOverlayAlpha: lerp(a.ambientOverlayAlpha, b.ambientOverlayAlpha),
+    snowAccumulation: lerp(a.snowAccumulation, b.snowAccumulation),
+    wetnessSheen: lerp(a.wetnessSheen, b.wetnessSheen),
+    playerSightScale: lerp(a.playerSightScale, b.playerSightScale),
+    enemyDetectionScale: lerp(a.enemyDetectionScale, b.enemyDetectionScale),
+    particleKind: f >= 0.5 ? b.particleKind : a.particleKind,
+    fogDensity: lerp(a.fogDensity, b.fogDensity),
+    blizzardWindFactor: lerp(a.blizzardWindFactor, b.blizzardWindFactor),
+  };
 }
 
 /**

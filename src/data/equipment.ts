@@ -414,6 +414,8 @@ export function getNextRarity(rarity: Rarity): Rarity | null {
   return RARITY_ORDER[idx + 1];
 }
 
+let fusionSeq = 0;
+
 export function previewFusionResult(items: EquipmentItem[]): EquipmentItem | null {
   if (items.length !== 3) return null;
   const [a, b, c] = items;
@@ -447,8 +449,9 @@ export function previewFusionResult(items: EquipmentItem[]): EquipmentItem | nul
     computeItemPowerRating(primaryStat, secondaryStat, nextRarity, nextLevel)
   );
 
+  fusionSeq += 1;
   return {
-    instanceId: `eq_fus_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    instanceId: `eq_fus_${Date.now().toString(36)}_${fusionSeq.toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
     templateId: a.templateId,
     name: tpl.name,
     slot: tpl.slot,
@@ -462,4 +465,64 @@ export function previewFusionResult(items: EquipmentItem[]): EquipmentItem | nul
     visualTint: tpl.visualTint,
     acquiredAt: Date.now(),
   };
+}
+
+export interface AutoMergeGroup {
+  templateId: string;
+  rarity: Rarity;
+  itemIds: [string, string, string];
+  items: [EquipmentItem, EquipmentItem, EquipmentItem];
+  preview: EquipmentItem;
+  costCoins: number;
+}
+
+export function findAutoMergeGroups(
+  inventory: EquipmentItem[],
+  equippedSlots: Partial<Record<EquipmentSlot, string | null>>
+): AutoMergeGroup[] {
+  const equippedSet = new Set(Object.values(equippedSlots).filter(Boolean) as string[]);
+  const eligible = inventory.filter((item) => !item.locked && !equippedSet.has(item.instanceId));
+
+  const grouped = new Map<string, EquipmentItem[]>();
+  for (const item of eligible) {
+    const key = `${item.templateId}::${item.rarity}`;
+    const list = grouped.get(key) ?? [];
+    list.push(item);
+    grouped.set(key, list);
+  }
+
+  const sortedEntries = [...grouped.entries()].sort(([, aList], [, bList]) => {
+    const ra = RARITY_ORDER.indexOf(aList[0].rarity);
+    const rb = RARITY_ORDER.indexOf(bList[0].rarity);
+    if (ra !== rb) return ra - rb;
+    return aList[0].templateId.localeCompare(bList[0].templateId);
+  });
+
+  const usedIds = new Set<string>();
+  const batches: AutoMergeGroup[] = [];
+
+  for (const [, list] of sortedEntries) {
+    const sorted = [...list].sort((a, b) => a.powerRating - b.powerRating || a.acquiredAt - b.acquiredAt);
+    for (let i = 0; i + 2 < sorted.length; i += 3) {
+      const a = sorted[i];
+      const b = sorted[i + 1];
+      const c = sorted[i + 2];
+      if (usedIds.has(a.instanceId) || usedIds.has(b.instanceId) || usedIds.has(c.instanceId)) continue;
+      const preview = previewFusionResult([a, b, c]);
+      if (!preview) continue;
+      usedIds.add(a.instanceId);
+      usedIds.add(b.instanceId);
+      usedIds.add(c.instanceId);
+      batches.push({
+        templateId: a.templateId,
+        rarity: a.rarity,
+        itemIds: [a.instanceId, b.instanceId, c.instanceId],
+        items: [a, b, c],
+        preview,
+        costCoins: 0,
+      });
+    }
+  }
+
+  return batches;
 }

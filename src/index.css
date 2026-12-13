@@ -22,8 +22,8 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #060b16;
-    color: #F1F5F9;
+    background-color: #06080c;
+    color: #e2e8f0;
     font-family: var(--font-sans);
     touch-action: none;
     overscroll-behavior: none;
@@ -60,18 +60,18 @@ html[dir="rtl"] .font-display {
 }
 
 .scifi-panel {
-  background: linear-gradient(180deg, rgba(16, 29, 54, 0.96) 0%, rgba(8, 16, 33, 0.98) 100%);
-  box-shadow: inset 0 1px 0 rgba(103, 232, 249, 0.2), 0 18px 40px rgba(2, 6, 16, 0.72);
+  background: linear-gradient(180deg, rgba(16, 21, 29, 0.97) 0%, rgba(8, 11, 16, 0.99) 100%);
+  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.22), 0 22px 48px rgba(0, 0, 0, 0.82);
 }
 
 .scifi-card {
-  background: linear-gradient(180deg, rgba(10, 20, 40, 0.94) 0%, rgba(6, 12, 24, 0.98) 100%);
-  box-shadow: inset 0 1px 0 rgba(56, 189, 248, 0.14), 0 6px 18px rgba(2, 6, 16, 0.45);
+  background: linear-gradient(180deg, rgba(13, 18, 25, 0.95) 0%, rgba(7, 10, 15, 0.98) 100%);
+  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.14), 0 8px 20px rgba(0, 0, 0, 0.55);
 }
 
 .scifi-hud-plate {
-  background: linear-gradient(180deg, rgba(11, 21, 42, 0.86) 0%, rgba(6, 12, 26, 0.92) 100%);
-  box-shadow: inset 0 1px 0 rgba(103, 232, 249, 0.22), 0 8px 20px rgba(2, 6, 16, 0.58);
+  background: linear-gradient(180deg, rgba(14, 19, 27, 0.9) 0%, rgba(7, 10, 15, 0.94) 100%);
+  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.2), 0 8px 22px rgba(0, 0, 0, 0.65);
 }
 
 .scifi-chamfer {
@@ -80,8 +80,8 @@ html[dir="rtl"] .font-display {
 
 .scifi-grid-bg {
   background-image:
-    linear-gradient(rgba(34, 211, 238, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(34, 211, 238, 0.045) 1px, transparent 1px);
+    linear-gradient(rgba(148, 163, 184, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
   background-size: 28px 28px;
 }
 
@@ -91,16 +91,16 @@ html[dir="rtl"] .font-display {
 }
 
 .tactical-scroll::-webkit-scrollbar-track {
-  background: rgba(16, 29, 54, 0.72);
+  background: rgba(12, 16, 23, 0.85);
 }
 
 .tactical-scroll::-webkit-scrollbar-thumb {
-  background: rgba(56, 189, 248, 0.42);
+  background: rgba(100, 116, 139, 0.55);
   border-radius: 9999px;
 }
 
 .tactical-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(34, 211, 238, 0.78);
+  background: rgba(56, 189, 248, 0.72);
 }
 
 @media (prefers-reduced-motion: reduce) {

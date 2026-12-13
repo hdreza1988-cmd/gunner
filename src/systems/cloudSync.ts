@@ -1,11 +1,16 @@
 import {
   GoogleAuthProvider,
   User,
+  createUserWithEmailAndPassword,
   getRedirectResult,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithCredential,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updateProfile,
 } from 'firebase/auth';
 import {
   Timestamp,
@@ -34,6 +39,65 @@ import {
 import { computePlayerStats } from './statCalculator';
 
 export { isTransientFirestoreError, reconcileCloudAndLocalSave, sanitizeAvatarId, sanitizeCallsign };
+
+export function isCloudSyncAllowed(user: User | null | undefined): boolean {
+  if (!user) return false;
+  if (user.email && !user.emailVerified) return false;
+  return true;
+}
+
+export function mapFirebaseAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code ?? '';
+  const rawMessage = err instanceof Error ? err.message : String(err ?? '');
+  const detectedCode =
+    code ||
+    (rawMessage.match(/auth\/[a-z0-9-]+/i)?.[0]?.toLowerCase() ?? '');
+
+  switch (detectedCode) {
+    case 'auth/popup-blocked':
+      return 'Sign-in popup was blocked by the browser. Allow popups for this site or use Email & Password sign-in below.';
+    case 'auth/popup-closed-by-user':
+      return 'Google sign-in popup was closed before completing. Please try again or use Email & Password.';
+    case 'auth/cancelled-popup-request':
+      return 'Previous sign-in window was cancelled. Please try again.';
+    case 'auth/unauthorized-domain':
+      return 'Google Sign-In is not authorized for this domain in Firebase Console yet. Add this domain under Authentication → Settings → Authorized domains, or sign in with Email & Password.';
+    case 'auth/operation-not-allowed':
+      return 'This sign-in method is not enabled in Firebase Authentication. Enable it in Firebase Console.';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Google popup sign-in is restricted inside this embedded frame. Open the app in a full browser tab or sign in with Email & Password.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/user-disabled':
+      return 'This account has been disabled. Contact support if this is unexpected.';
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+      return 'Incorrect email or password. Please check your credentials and try again.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Switch to Sign In instead.';
+    case 'auth/weak-password':
+      return 'Password is too weak. Please choose at least 6 characters.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts detected. Please wait a moment and try again.';
+    case 'auth/network-request-failed':
+      return 'Network request failed. Check your internet connection and try again.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with this email using a different sign-in provider.';
+    default: {
+      if (/permission-denied|insufficient permissions|email_verified/i.test(rawMessage)) {
+        return 'Verify your email address first to enable cloud sync and global leaderboards.';
+      }
+      if (rawMessage.startsWith('Firestore Error:')) {
+        return 'Cloud sync could not be completed. Check your connection and account verification status.';
+      }
+      return rawMessage
+        .replace(/^Firebase:\s*/i, '')
+        .replace(/\s*\(auth\/[^)]+\)\.?$/i, '')
+        .trim() || 'Authentication failed. Please try again.';
+    }
+  }
+}
 
 interface CapacitorGooglePluginWindow {
   Capacitor?: {
@@ -118,7 +182,7 @@ export async function handleGoogleRedirectResult(): Promise<User | null> {
     ) {
       return null;
     }
-    throw err;
+    throw new Error(mapFirebaseAuthError(err));
   }
 }
 
@@ -127,41 +191,107 @@ export async function signInWithGoogleAccount(): Promise<User | null> {
     const capWin = window as unknown as CapacitorGooglePluginWindow;
     const fbAuthPlugin = capWin.Capacitor?.Plugins?.FirebaseAuthentication;
     if (fbAuthPlugin?.signInWithGoogle) {
-      const nativeRes = await fbAuthPlugin.signInWithGoogle();
-      const idToken = nativeRes?.credential?.idToken;
-      if (idToken) {
-        const credential = GoogleAuthProvider.credential(idToken, nativeRes?.credential?.accessToken ?? undefined);
-        const res = await signInWithCredential(auth, credential);
-        return res.user;
+      try {
+        const nativeRes = await fbAuthPlugin.signInWithGoogle();
+        const idToken = nativeRes?.credential?.idToken;
+        if (idToken) {
+          const credential = GoogleAuthProvider.credential(idToken, nativeRes?.credential?.accessToken ?? undefined);
+          const res = await signInWithCredential(auth, credential);
+          return res.user;
+        }
+        if (auth.currentUser) return auth.currentUser;
+      } catch (err) {
+        throw new Error(mapFirebaseAuthError(err));
       }
-      if (auth.currentUser) return auth.currentUser;
     }
 
     const gAuthPlugin = capWin.Capacitor?.Plugins?.GoogleAuth;
     if (gAuthPlugin?.signIn) {
-      const nativeRes = await gAuthPlugin.signIn();
-      const idToken = nativeRes?.authentication?.idToken;
-      if (idToken) {
-        const credential = GoogleAuthProvider.credential(idToken);
-        const res = await signInWithCredential(auth, credential);
-        return res.user;
+      try {
+        const nativeRes = await gAuthPlugin.signIn();
+        const idToken = nativeRes?.authentication?.idToken;
+        if (idToken) {
+          const credential = GoogleAuthProvider.credential(idToken);
+          const res = await signInWithCredential(auth, credential);
+          return res.user;
+        }
+      } catch (err) {
+        throw new Error(mapFirebaseAuthError(err));
       }
     }
   }
 
+  const inIframe = typeof window !== 'undefined' && window.self !== window.top;
   try {
     const cred = await signInWithPopup(auth, googleProvider);
     return cred.user;
   } catch (err) {
     const code = (err as { code?: string })?.code ?? '';
     if (
-      code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment'
+      !inIframe &&
+      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
     ) {
-      await signInWithRedirect(auth, googleProvider);
-      return null;
+      try {
+        await signInWithRedirect(auth, googleProvider);
+        return null;
+      } catch (redirectErr) {
+        throw new Error(mapFirebaseAuthError(redirectErr));
+      }
     }
-    throw err;
+    throw new Error(mapFirebaseAuthError(err));
+  }
+}
+
+export async function signInWithEmailAccount(email: string, password: string): Promise<User> {
+  try {
+    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    return cred.user;
+  } catch (err) {
+    throw new Error(mapFirebaseAuthError(err));
+  }
+}
+
+export async function signUpWithEmailAccount(email: string, password: string, callsign?: string): Promise<User> {
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    const cleaned = callsign?.trim().slice(0, 24);
+    if (cleaned) {
+      await updateProfile(cred.user, { displayName: cleaned }).catch(() => {});
+    }
+    await sendEmailVerification(cred.user).catch(() => {});
+    return cred.user;
+  } catch (err) {
+    throw new Error(mapFirebaseAuthError(err));
+  }
+}
+
+export async function sendPasswordResetAccount(email: string): Promise<void> {
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+  } catch (err) {
+    throw new Error(mapFirebaseAuthError(err));
+  }
+}
+
+export async function resendVerificationEmail(): Promise<void> {
+  if (!auth.currentUser) {
+    throw new Error('No active account signed in.');
+  }
+  if (auth.currentUser.emailVerified) return;
+  try {
+    await sendEmailVerification(auth.currentUser);
+  } catch (err) {
+    throw new Error(mapFirebaseAuthError(err));
+  }
+}
+
+export async function refreshAuthUser(): Promise<User | null> {
+  if (!auth.currentUser) return null;
+  try {
+    await auth.currentUser.reload();
+    return auth.currentUser;
+  } catch (err) {
+    throw new Error(mapFirebaseAuthError(err));
   }
 }
 
@@ -183,6 +313,9 @@ export async function signOutAccount(): Promise<void> {
 }
 
 export async function syncPlayerAndLeaderboard(user: User, save: SaveData): Promise<void> {
+  if (!isCloudSyncAllowed(user)) {
+    throw new Error('Verify your email address first to enable cloud sync and global leaderboards.');
+  }
   const uid = user.uid;
   const metrics = buildMetrics(save);
   const compactSave = buildCompactCloudSaveData(save);
@@ -310,7 +443,12 @@ export async function loadOrInitializeCloudProfile(
     if (isTransientFirestoreError(error) && localUidSave) {
       return localUidSave;
     }
-    handleFirestoreError(error, OperationType.GET, playerPath);
+    if (!isCloudSyncAllowed(user) && localUidSave) {
+      return localUidSave;
+    }
+    if (isCloudSyncAllowed(user)) {
+      handleFirestoreError(error, OperationType.GET, playerPath);
+    }
   }
 
   const { resolved, shouldUploadToCloud } = reconcileCloudAndLocalSave(
@@ -321,12 +459,14 @@ export async function loadOrInitializeCloudProfile(
   );
 
   await persistSaveData(resolved, uid);
-  if (!existingCloudSave) {
-    await syncPlayerAndLeaderboard(user, resolved);
-  } else if (shouldUploadToCloud) {
-    syncPlayerAndLeaderboard(user, resolved).catch(() => {});
-  } else {
-    syncPlayerAndLeaderboard(user, resolved).catch(() => {});
+  if (isCloudSyncAllowed(user)) {
+    if (!existingCloudSave) {
+      await syncPlayerAndLeaderboard(user, resolved);
+    } else if (shouldUploadToCloud) {
+      syncPlayerAndLeaderboard(user, resolved).catch(() => {});
+    } else {
+      syncPlayerAndLeaderboard(user, resolved).catch(() => {});
+    }
   }
   return resolved;
 }

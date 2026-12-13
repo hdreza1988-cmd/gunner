@@ -1,4 +1,5 @@
 import { User, onAuthStateChanged } from 'firebase/auth';
+import { Crosshair, LogOut, Pause, Play, Settings, Shield } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArmoryModal } from './components/ArmoryModal';
 import { CampaignMapModal } from './components/CampaignMapModal';
@@ -14,7 +15,7 @@ import { StoreModal } from './components/StoreModal';
 import { TempUpgradeModal } from './components/TempUpgradeModal';
 import { TitleArmoryActions, TitleScreen, TitleSettingsActions, TitleStoreActions } from './components/TitleScreen';
 import { ABILITIES_CATALOG, CHARACTER_UPGRADE_CONFIG, TEMP_UPGRADE_POOL, getCharacterUpgradeCost } from './data/abilities';
-import { EQUIPMENT_TEMPLATES, RARITY_ORDER, instantiateEquipment, previewFusionResult } from './data/equipment';
+import { AutoMergeGroup, EQUIPMENT_TEMPLATES, RARITY_ORDER, instantiateEquipment, previewFusionResult } from './data/equipment';
 import { StorePackage } from './data/packages';
 import { WEAPONS_CATALOG, WEAPON_UPGRADE_LABELS, createInitialOwnedWeapon, getWeaponUpgradeCost } from './data/weapons';
 import { auth } from './firebase';
@@ -24,11 +25,18 @@ import { applyDocumentLocale, detectDeviceLanguage, getTranslations } from './i1
 import { audioSystem } from './systems/audioSystem';
 import {
   handleGoogleRedirectResult,
+  isCloudSyncAllowed,
   loadOrInitializeCloudProfile,
+  mapFirebaseAuthError,
+  refreshAuthUser,
+  resendVerificationEmail,
   sanitizeAvatarId,
   sanitizeCallsign,
+  sendPasswordResetAccount,
+  signInWithEmailAccount,
   signInWithGoogleAccount,
   signOutAccount,
+  signUpWithEmailAccount,
   syncPlayerAndLeaderboard,
 } from './systems/cloudSync';
 import { isMobileLikeViewport, tryEnterImmersiveFullscreen } from './systems/orientation';
@@ -100,6 +108,7 @@ export default function App() {
   const [activePanel, setActivePanel] = useState<'profile' | 'armory' | 'store' | 'missions' | 'online' | 'settings' | 'campaign' | null>(null);
 
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [, setAuthRefreshTick] = useState(0);
   const [authBusy, setAuthBusy] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
@@ -127,7 +136,7 @@ export default function App() {
         await handleGoogleRedirectResult();
       } catch (err) {
         if (!cancelled) {
-          setCloudError(err instanceof Error ? err.message : String(err));
+          setCloudError(mapFirebaseAuthError(err));
         }
       }
 
@@ -193,7 +202,7 @@ export default function App() {
                 audioSystem.updateSettings(fallbackUidSave.settings);
                 applyDocumentLocale(fallbackUidSave.settings.language);
               }
-              setCloudError(err instanceof Error ? err.message : String(err));
+              setCloudError(mapFirebaseAuthError(err));
             }
           } finally {
             if (!cancelled) setCloudSyncing(false);
@@ -261,7 +270,7 @@ export default function App() {
     try {
       await syncPlayerAndLeaderboard(activeUser, nextSave);
     } catch (err) {
-      setCloudError(err instanceof Error ? err.message : String(err));
+      setCloudError(mapFirebaseAuthError(err));
     } finally {
       setCloudSyncing(false);
     }
@@ -282,19 +291,19 @@ export default function App() {
         persistSaveData(next, persistTargetUid).catch(() => {});
       }
 
-      if (activeUid && resolvedUid === activeUid && auth.currentUser) {
+      if (activeUid && resolvedUid === activeUid && auth.currentUser && isCloudSyncAllowed(auth.currentUser)) {
         const fp = buildSyncFingerprint(next);
         if (fp !== lastSyncedFingerprintRef.current) {
           if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
           syncTimerRef.current = window.setTimeout(() => {
             const activeUser = auth.currentUser;
             const latest = saveRef.current;
-            if (!activeUser || !latest || resolvedUidRef.current !== activeUser.uid) return;
+            if (!activeUser || !latest || resolvedUidRef.current !== activeUser.uid || !isCloudSyncAllowed(activeUser)) return;
             lastSyncedFingerprintRef.current = buildSyncFingerprint(latest);
             setCloudSyncing(true);
             syncPlayerAndLeaderboard(activeUser, latest)
               .then(() => setCloudError(null))
-              .catch((err) => setCloudError(err instanceof Error ? err.message : String(err)))
+              .catch((err) => setCloudError(mapFirebaseAuthError(err)))
               .finally(() => setCloudSyncing(false));
           }, 1600);
         }
@@ -418,9 +427,13 @@ export default function App() {
     const initLang = detectDeviceLanguage();
     const initT = getTranslations(initLang);
     return (
-      <div dir={initT.meta.dir} className="w-full h-full bg-[#091326] flex items-center justify-center text-cyan-200 text-sm">
+      <div
+        dir={initT.meta.dir}
+        aria-label={initT.common.initializing}
+        className="w-full h-full bg-[#06080c] flex items-center justify-center text-sky-400"
+      >
         <PortraitFallback language={initLang} />
-        {initT.common.initializing}
+        <Crosshair className="w-9 h-9 animate-spin" />
       </div>
     );
   }
@@ -465,6 +478,36 @@ export default function App() {
         return {
           ...prev,
           inventory: [forged, ...prev.inventory.filter((x) => !ids.includes(x.instanceId))],
+        };
+      });
+    },
+    onAutoFuseBatches: (batches: AutoMergeGroup[]) => {
+      if (!batches || batches.length === 0) return;
+      commitSave((prev) => {
+        const eqSet = new Set(Object.values(prev.equippedSlots).filter(Boolean));
+        const invById = new Map(prev.inventory.map((x) => [x.instanceId, x]));
+        const consumed = new Set<string>();
+        const forgedList: EquipmentItem[] = [];
+
+        for (const batch of batches) {
+          if (batch.itemIds.length !== 3) continue;
+          if (batch.itemIds.some((id) => consumed.has(id))) continue;
+          const items = batch.itemIds
+            .map((id) => invById.get(id))
+            .filter((x): x is EquipmentItem => Boolean(x));
+          if (items.length !== 3) continue;
+          if (items.some((x) => x.locked || eqSet.has(x.instanceId))) continue;
+          const forged = previewFusionResult(items);
+          if (!forged) continue;
+          batch.itemIds.forEach((id) => consumed.add(id));
+          forgedList.push(forged);
+        }
+
+        if (forgedList.length === 0) return prev;
+        audioSystem.playLootChime();
+        return {
+          ...prev,
+          inventory: [...forgedList, ...prev.inventory.filter((x) => !consumed.has(x.instanceId))],
         };
       });
     },
@@ -702,7 +745,7 @@ export default function App() {
   const t = getTranslations(save.settings.language);
 
   return (
-    <div dir={t.meta.dir} className="relative w-full h-full overflow-hidden bg-[#091326]">
+    <div dir={t.meta.dir} className="relative w-full h-full overflow-hidden bg-[#06080c]">
       <PortraitFallback language={save.settings.language} />
 
       {screen === 'TITLE_MENU' && (
@@ -786,44 +829,52 @@ export default function App() {
 
           {/* Pause Overlay */}
           {screen === 'PAUSED' && !activePanel && (
-            <div className="fixed inset-0 z-30 bg-[#050a14]/80 flex items-center justify-center p-4 safe-area-overlay">
-              <div className="w-full max-w-sm scifi-panel scifi-chamfer border-2 border-cyan-500/55 rounded-xl p-6 space-y-4">
-                <h2 className="font-display text-2xl font-bold text-cyan-300 text-center">{t.pause.title}</h2>
-                <div className="space-y-2.5">
+            <div className="fixed inset-0 z-30 bg-[#05070b]/85 flex items-center justify-center p-4 safe-area-overlay">
+              <div className="w-full max-w-xs scifi-panel scifi-chamfer border-2 border-slate-600/65 rounded-xl p-5 space-y-4">
+                <div className="flex items-center justify-center">
+                  <div className="w-12 h-12 rounded-xl bg-[#0b0e14] border border-slate-600/70 text-amber-400 flex items-center justify-center">
+                    <Pause className="w-6 h-6" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
+                    aria-label={t.pause.resume}
                     onClick={() => {
                       sceneRef.current?.setSimulationPaused(false);
                       setScreen('PLAYING');
                     }}
-                    className="w-full py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-2 border-slate-950 shadow-[0_3px_0_#083344] font-bold text-sm cursor-pointer"
+                    className="col-span-2 min-h-[52px] py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 border-2 border-slate-950 shadow-[0_3px_0_#451a03] flex items-center justify-center cursor-pointer"
                   >
-                    {t.pause.resume}
+                    <Play className="w-6 h-6 fill-slate-950" />
                   </button>
                   <button
                     type="button"
+                    aria-label={t.pause.armory}
                     onClick={() => setActivePanel('armory')}
-                    className="w-full py-2.5 rounded-xl bg-[#091326] hover:bg-[#16284a] border-2 border-cyan-500/35 text-slate-100 font-semibold text-sm cursor-pointer"
+                    className="min-h-[48px] py-2.5 rounded-xl bg-[#0b0e14] hover:bg-[#1a2230] border-2 border-slate-600/60 text-sky-400 flex items-center justify-center cursor-pointer"
                   >
-                    {t.pause.armory}
+                    <Shield className="w-5 h-5" />
                   </button>
                   <button
                     type="button"
+                    aria-label={t.pause.settings}
                     onClick={() => setActivePanel('settings')}
-                    className="w-full py-2.5 rounded-xl bg-[#091326] hover:bg-[#16284a] border-2 border-cyan-500/35 text-slate-100 font-semibold text-sm cursor-pointer"
+                    className="min-h-[48px] py-2.5 rounded-xl bg-[#0b0e14] hover:bg-[#1a2230] border-2 border-slate-600/60 text-slate-200 flex items-center justify-center cursor-pointer"
                   >
-                    {t.pause.settings}
+                    <Settings className="w-5 h-5" />
                   </button>
                   <button
                     type="button"
+                    aria-label={t.pause.abort}
                     onClick={() => {
                       sceneRef.current = null;
                       setScreen('TITLE_MENU');
                       setHud(null);
                     }}
-                    className="w-full py-2.5 rounded-xl bg-rose-950/75 hover:bg-rose-900 border-2 border-rose-500/55 text-rose-100 font-semibold text-sm cursor-pointer"
+                    className="col-span-2 min-h-[48px] py-2.5 rounded-xl bg-rose-950/75 hover:bg-rose-900 border-2 border-rose-500/55 text-rose-200 flex items-center justify-center cursor-pointer"
                   >
-                    {t.pause.abort}
+                    <LogOut className="w-5 h-5" />
                   </button>
                 </div>
               </div>
@@ -919,7 +970,80 @@ export default function App() {
             try {
               await signInWithGoogleAccount();
             } catch (err) {
-              setCloudError(err instanceof Error ? err.message : String(err));
+              setCloudError(mapFirebaseAuthError(err));
+            } finally {
+              setAuthBusy(false);
+            }
+          }}
+          onSignInEmail={async (email, password) => {
+            setAuthBusy(true);
+            setCloudError(null);
+            try {
+              await signInWithEmailAccount(email, password);
+            } catch (err) {
+              const msg = mapFirebaseAuthError(err);
+              setCloudError(msg);
+              throw new Error(msg);
+            } finally {
+              setAuthBusy(false);
+            }
+          }}
+          onSignUpEmail={async (email, password, callsign) => {
+            setAuthBusy(true);
+            setCloudError(null);
+            try {
+              await signUpWithEmailAccount(email, password, callsign);
+            } catch (err) {
+              const msg = mapFirebaseAuthError(err);
+              setCloudError(msg);
+              throw new Error(msg);
+            } finally {
+              setAuthBusy(false);
+            }
+          }}
+          onResetPassword={async (email) => {
+            setAuthBusy(true);
+            setCloudError(null);
+            try {
+              await sendPasswordResetAccount(email);
+            } catch (err) {
+              const msg = mapFirebaseAuthError(err);
+              setCloudError(msg);
+              throw new Error(msg);
+            } finally {
+              setAuthBusy(false);
+            }
+          }}
+          onResendVerification={async () => {
+            setAuthBusy(true);
+            setCloudError(null);
+            try {
+              await resendVerificationEmail();
+            } catch (err) {
+              const msg = mapFirebaseAuthError(err);
+              setCloudError(msg);
+              throw new Error(msg);
+            } finally {
+              setAuthBusy(false);
+            }
+          }}
+          onRefreshVerification={async () => {
+            setAuthBusy(true);
+            setCloudError(null);
+            try {
+              const refreshed = await refreshAuthUser();
+              setAuthRefreshTick((n) => n + 1);
+              if (refreshed && isCloudSyncAllowed(refreshed)) {
+                const loaded = await loadOrInitializeCloudProfile(refreshed, saveRef.current);
+                resolvedUidRef.current = refreshed.uid;
+                saveRef.current = loaded;
+                setSave(loaded);
+                lastSyncedFingerprintRef.current = buildSyncFingerprint(loaded);
+              }
+            } catch (err) {
+              const msg = mapFirebaseAuthError(err);
+              setCloudError(msg);
+              throw new Error(msg);
             } finally {
               setAuthBusy(false);
             }
@@ -934,7 +1058,7 @@ export default function App() {
             try {
               await signOutAccount();
             } catch (err) {
-              setCloudError(err instanceof Error ? err.message : String(err));
+              setCloudError(mapFirebaseAuthError(err));
             } finally {
               setAuthBusy(false);
             }

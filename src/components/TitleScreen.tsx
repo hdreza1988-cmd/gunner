@@ -9,10 +9,10 @@ import {
   Globe,
   Leaf,
   Map as MapIcon,
-  Package,
   Play,
   Settings,
   Shield,
+  ShoppingCart,
   Skull,
   Snowflake,
   Sun,
@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getAvatarOption } from '../data/avatars';
+import { AutoMergeGroup } from '../data/equipment';
 import { StorePackage } from '../data/packages';
 import { getStageConfig } from '../data/stages';
 import { WEAPONS_CATALOG } from '../data/weapons';
@@ -50,7 +51,7 @@ import {
   SciFiEmblem,
   SciFiGemIcon,
   SciFiObjectiveIcon,
-  SciFiWeaponIcon,
+  SciFiWeaponArt,
 } from './SciFiIcons';
 import { SettingsModal } from './SettingsModal';
 import { StoreModal } from './StoreModal';
@@ -62,6 +63,7 @@ export interface TitleArmoryActions {
   onToggleLock: (instanceId: string) => void;
   onSalvageItem: (instanceId: string) => void;
   onFuseItems: (instanceIds: [string, string, string]) => void;
+  onAutoFuseBatches: (batches: AutoMergeGroup[]) => void;
   onEquipWeapon: (weaponId: string) => void;
   onUpgradeWeapon: (weaponId: string, key: WeaponUpgradeKey) => void;
   onUpgradeCharacter: (key: CharacterUpgradeKey) => void;
@@ -171,15 +173,15 @@ export function TitleScreen({
       id: 'armory',
       label: t.title.navArmory,
       icon: Shield,
-      accentClass: 'text-cyan-400',
-      activeClass: 'bg-cyan-400 text-slate-950 border-cyan-300 shadow-[0_3px_0_#083344]',
+      accentClass: 'text-sky-400',
+      activeClass: 'bg-amber-400 text-slate-950 border-amber-200 shadow-[0_3px_0_#451a03]',
     },
     {
       id: 'store',
       label: t.title.navStore,
-      icon: Package,
-      accentClass: 'text-violet-400',
-      activeClass: 'bg-violet-400 text-slate-950 border-violet-200 shadow-[0_3px_0_#2e1065]',
+      icon: ShoppingCart,
+      accentClass: 'text-amber-400',
+      activeClass: 'bg-amber-400 text-slate-950 border-amber-200 shadow-[0_3px_0_#451a03]',
     },
     {
       id: 'missions',
@@ -208,23 +210,23 @@ export function TitleScreen({
   return (
     <div
       dir={t.meta.dir}
-      className="relative w-full h-full overflow-hidden bg-[#060b16] scifi-grid-bg flex flex-col justify-between safe-area-overlay"
+      className="relative w-full h-full overflow-hidden bg-[#06080c] scifi-grid-bg flex flex-col justify-between safe-area-overlay"
     >
       {/* Sci-Fi Key Art Backdrop */}
       <img
         src="/assets/scifi/vfx/title_backdrop.jpg"
         alt=""
         referrerPolicy="no-referrer"
-        className="absolute inset-0 w-full h-full object-cover object-right opacity-85 pointer-events-none"
+        className="absolute inset-0 w-full h-full object-cover object-right opacity-80 pointer-events-none"
       />
       <div
         className={`absolute inset-0 pointer-events-none ${
           isRtl
-            ? 'bg-gradient-to-l from-[#060b16] via-[#060b16]/84 to-[#060b16]/35'
-            : 'bg-gradient-to-r from-[#060b16] via-[#060b16]/84 to-[#060b16]/35'
+            ? 'bg-gradient-to-l from-[#06080c] via-[#06080c]/86 to-[#06080c]/40'
+            : 'bg-gradient-to-r from-[#06080c] via-[#06080c]/86 to-[#06080c]/40'
         }`}
       />
-      <div className="absolute inset-0 bg-gradient-to-t from-[#060b16]/94 via-transparent to-[#060b16]/70 pointer-events-none" />
+      <div className="absolute inset-0 bg-gradient-to-t from-[#06080c]/95 via-transparent to-[#06080c]/75 pointer-events-none" />
 
       {/* Top Resource & Clickable Commander Avatar Strip (Icon + Numeric Only) */}
       <header className="relative z-10 flex items-center justify-between gap-2 px-2 sm:px-6 pt-1 sm:pt-2.5 pb-1 shrink-0">
@@ -232,21 +234,20 @@ export function TitleScreen({
           type="button"
           onClick={() => onOpenPanel('profile')}
           aria-label={t.profile.title}
-          title={t.profile.title}
-          className="group flex items-center gap-2 min-w-0 rounded-xl px-2 py-1 -ms-1 scifi-hud-plate border-2 border-cyan-500/40 hover:border-cyan-300 transition-colors cursor-pointer"
+          className="group flex items-center gap-2 min-w-0 rounded-xl px-2 py-1 -ms-1 scifi-hud-plate border-2 border-slate-600/60 hover:border-amber-400/75 transition-colors cursor-pointer"
         >
           <div className="relative shrink-0">
             <img
               src={avatar.src}
               alt=""
               referrerPolicy="no-referrer"
-              className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg object-cover border-2 border-cyan-400 group-hover:border-cyan-200 shadow-md shadow-cyan-950/70 bg-[#091326]"
+              className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg object-cover border-2 border-slate-400/80 group-hover:border-amber-400 shadow-md bg-[#0b0e14]"
             />
-            <span className="absolute -bottom-1 -end-1 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#060b16]" />
+            <span className="absolute -bottom-1 -end-1 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#06080c]" />
           </div>
           <div className="flex items-center gap-2.5 pe-1 text-xs sm:text-sm font-mono-num">
-            <span className="flex items-center gap-1 text-cyan-300 font-bold tabular-nums" dir="ltr">
-              <Zap className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <span className="flex items-center gap-1 text-sky-300 font-bold tabular-nums" dir="ltr">
+              <Zap className="w-3.5 h-3.5 text-sky-400 shrink-0" />
               {stats.totalPower}
             </span>
             <span className="flex items-center gap-1 text-amber-300 font-bold tabular-nums" dir="ltr">
@@ -257,15 +258,15 @@ export function TitleScreen({
         </button>
 
         <div className="flex items-center gap-1.5 sm:gap-2.5 text-xs sm:text-sm font-mono-num text-slate-200 shrink-0" dir="ltr">
-          <div className="scifi-hud-plate border border-amber-400/40 rounded-xl px-2 py-1 sm:px-3 sm:py-1.5 flex items-center gap-1.5">
+          <div className="scifi-hud-plate border border-amber-500/45 rounded-xl px-2 py-1 sm:px-3 sm:py-1.5 flex items-center gap-1.5">
             <SciFiCoinIcon className="w-4 h-4 shrink-0" />
             <span className="text-amber-300 font-bold">{save.coins.toLocaleString()}</span>
           </div>
-          <div className="scifi-hud-plate border border-cyan-400/45 rounded-xl px-2 py-1 sm:px-3 sm:py-1.5 flex items-center gap-1.5">
+          <div className="scifi-hud-plate border border-sky-400/45 rounded-xl px-2 py-1 sm:px-3 sm:py-1.5 flex items-center gap-1.5">
             <SciFiGemIcon className="w-4 h-4 shrink-0" />
-            <span className="text-cyan-300 font-bold">{save.gems.toLocaleString()}</span>
+            <span className="text-sky-300 font-bold">{save.gems.toLocaleString()}</span>
           </div>
-          <div className="hidden sm:flex scifi-hud-plate border border-emerald-400/40 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 items-center gap-1.5">
+          <div className="hidden sm:flex scifi-hud-plate border border-slate-500/45 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 items-center gap-1.5">
             <SciFiCrestIcon className="w-4 h-4 shrink-0" />
             <span className="text-emerald-300 font-bold">{save.competitiveScore.toLocaleString()}</span>
           </div>
@@ -274,11 +275,11 @@ export function TitleScreen({
 
       {/* Main Content: Left Vertically Stacked Icon Tabs + Compact Deploy, Right Contextual Pane */}
       <main className="relative z-10 flex-1 min-h-0 flex gap-2 sm:gap-4 px-2 sm:px-6 py-1 sm:py-2 overflow-hidden">
-        <aside className="w-24 sm:w-28 shrink-0 h-full min-h-0 flex flex-col justify-between gap-1.5 sm:gap-2 overflow-y-auto tactical-scroll pe-0.5">
+        <aside className="w-20 sm:w-24 shrink-0 h-full min-h-0 flex flex-col justify-between gap-1.5 overflow-hidden">
           <div
             role="tablist"
             aria-orientation="vertical"
-            className="flex flex-col items-center gap-1.5 shrink-0"
+            className="flex-1 min-h-0 flex flex-col items-center justify-start gap-1 sm:gap-1.5"
           >
             {verticalTabs.map((tab) => {
               const Icon = tab.icon;
@@ -290,18 +291,17 @@ export function TitleScreen({
                   role="tab"
                   aria-selected={isSelected}
                   aria-label={tab.label}
-                  title={tab.label}
                   onClick={() => handleSelectTab(tab.id)}
-                  className={`relative w-14 sm:w-16 min-h-[42px] sm:min-h-[46px] rounded-xl border-2 flex items-center justify-center transition-colors cursor-pointer ${
+                  className={`relative w-12 sm:w-14 flex-1 max-h-[44px] min-h-[30px] rounded-xl border-2 flex items-center justify-center transition-colors cursor-pointer ${
                     isSelected
                       ? tab.activeClass
-                      : 'bg-[#101d36]/92 hover:bg-[#16284a] border-cyan-500/35 text-slate-100'
+                      : 'bg-[#10151e]/92 hover:bg-[#1a2230] border-slate-600/55 text-slate-100'
                   }`}
                 >
-                  <Icon className={`w-5 h-5 shrink-0 ${isSelected ? 'text-slate-950' : tab.accentClass}`} />
+                  <Icon className={`w-4 h-4 sm:w-5 sm:h-5 shrink-0 ${isSelected ? 'text-slate-950' : tab.accentClass}`} />
                   {tab.badge !== undefined && (
                     <span
-                      className={`absolute -top-1.5 -end-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-mono-num font-bold leading-none ${
+                      className={`absolute -top-1 -end-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono-num font-bold leading-none ${
                         isSelected ? 'bg-slate-950 text-emerald-300' : 'bg-emerald-400 text-slate-950'
                       }`}
                     >
@@ -314,13 +314,13 @@ export function TitleScreen({
           </div>
 
           {/* Compact Icon-Only Sector Switcher & Mission Launch */}
-          <div className="scifi-panel border-2 border-cyan-500/45 rounded-xl p-1.5 space-y-1.5 shrink-0">
+          <div className="scifi-panel border-2 border-slate-600/60 rounded-xl p-1 sm:p-1.5 space-y-1 sm:space-y-1.5 shrink-0">
             <div className="flex items-center justify-between gap-0.5">
               <button
                 type="button"
                 onClick={() => onSelectStage(Math.max(1, selectedStage - 1))}
                 disabled={selectedStage <= 1}
-                className="min-w-[26px] min-h-[30px] p-0.5 rounded-lg bg-[#091326] border border-cyan-500/40 text-slate-100 hover:border-cyan-400 disabled:opacity-35 cursor-pointer flex items-center justify-center shrink-0"
+                className="min-w-[22px] sm:min-w-[26px] min-h-[26px] sm:min-h-[30px] p-0.5 rounded-lg bg-[#0b0e14] border border-slate-600/55 text-slate-100 hover:border-amber-400 disabled:opacity-35 cursor-pointer flex items-center justify-center shrink-0"
                 aria-label={`${t.title.stageLabel} -`}
               >
                 <PrevIcon className="w-3.5 h-3.5" />
@@ -329,11 +329,10 @@ export function TitleScreen({
               <button
                 type="button"
                 onClick={onOpenCampaignMap}
-                className="min-w-0 flex-1 flex items-center justify-center gap-0.5 text-cyan-300 font-mono-num text-xs font-bold cursor-pointer hover:opacity-90"
+                className="min-w-0 flex-1 flex items-center justify-center gap-0.5 text-amber-300 font-mono-num text-[11px] sm:text-xs font-bold cursor-pointer hover:opacity-90"
                 aria-label={t.campaign.worldMapBtn}
-                title={t.campaign.worldMapBtn}
               >
-                <MapIcon className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <MapIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0" />
                 <span>{stageCfg.stageNumber}</span>
               </button>
 
@@ -341,7 +340,7 @@ export function TitleScreen({
                 type="button"
                 onClick={() => onSelectStage(Math.min(save.highestCompletedStage + 1, selectedStage + 1))}
                 disabled={selectedStage > save.highestCompletedStage}
-                className="min-w-[26px] min-h-[30px] p-0.5 rounded-lg bg-[#091326] border border-cyan-500/40 text-slate-100 hover:border-cyan-400 disabled:opacity-35 cursor-pointer flex items-center justify-center shrink-0"
+                className="min-w-[22px] sm:min-w-[26px] min-h-[26px] sm:min-h-[30px] p-0.5 rounded-lg bg-[#0b0e14] border border-slate-600/55 text-slate-100 hover:border-amber-400 disabled:opacity-35 cursor-pointer flex items-center justify-center shrink-0"
                 aria-label={`${t.title.stageLabel} +`}
               >
                 <NextIcon className="w-3.5 h-3.5" />
@@ -352,11 +351,10 @@ export function TitleScreen({
               type="button"
               onClick={handleDeploy}
               aria-label={t.title.deployBtn}
-              title={t.title.deployBtn}
-              className="w-full min-h-[42px] sm:min-h-[46px] rounded-xl bg-cyan-400 hover:bg-cyan-300 active:translate-y-0.5 text-slate-950 transition-all flex items-center justify-center gap-1.5 border-2 border-slate-950 shadow-[0_3px_0_#083344] cursor-pointer"
+              className="w-full min-h-[36px] sm:min-h-[42px] rounded-xl bg-amber-400 hover:bg-amber-300 active:translate-y-0.5 text-slate-950 transition-all flex items-center justify-center gap-1.5 border-2 border-slate-950 shadow-[0_3px_0_#451a03] cursor-pointer"
             >
-              <Play className="w-5 h-5 fill-slate-950 shrink-0" />
-              <Crosshair className="w-4 h-4 shrink-0" />
+              <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-slate-950 shrink-0" />
+              <Crosshair className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             </button>
           </div>
         </aside>
@@ -406,29 +404,29 @@ export function TitleScreen({
 
           {activeTab === null && (
             <div className="w-full h-full flex flex-col items-start justify-center overflow-y-auto tactical-scroll px-2 sm:px-6 pb-2">
-              <div className="max-w-md space-y-3 sm:space-y-4">
-                <SciFiEmblem className="w-36 h-24 sm:w-48 sm:h-32 drop-shadow-[0_6px_18px_rgba(34,211,238,0.35)]" />
+              <div className="max-w-md space-y-2 sm:space-y-4">
+                <SciFiEmblem className="w-32 h-22 sm:w-40 sm:h-26 lg:w-52 lg:h-34 drop-shadow-[0_10px_24px_rgba(0,0,0,0.85)]" />
 
-                <div className="scifi-panel border-2 border-cyan-500/45 rounded-xl p-2.5 sm:p-3.5 space-y-2.5">
+                <div className="scifi-panel border-2 border-slate-600/60 rounded-xl p-2.5 sm:p-3.5 space-y-2.5">
                   {/* Stage Biome / Number / Season / Objective / Timer */}
                   <div className="flex items-center justify-between gap-3 text-xs sm:text-sm font-mono-num">
-                    <div className="flex items-center gap-2 text-cyan-300">
-                      <SciFiBiomeIcon biome={stageCfg.biome} className="w-4 h-4 text-cyan-400 shrink-0" />
+                    <div className="flex items-center gap-2 text-sky-300">
+                      <SciFiBiomeIcon biome={stageCfg.biome} className="w-4 h-4 text-sky-400 shrink-0" />
                       <span className="font-bold">#{stageCfg.stageNumber}</span>
-                      <SeasonGlyph env={stageEnv} className="w-4 h-4 text-sky-300 shrink-0" />
-                      <SciFiObjectiveIcon objectiveType={stageCfg.objectiveType} className="w-4 h-4 text-emerald-300 shrink-0" />
+                      <SeasonGlyph env={stageEnv} className="w-4 h-4 text-slate-300 shrink-0" />
+                      <SciFiObjectiveIcon objectiveType={stageCfg.objectiveType} className="w-4 h-4 text-amber-400 shrink-0" />
                     </div>
                     <span className="flex items-center gap-1 text-slate-200 tabular-nums shrink-0" dir="ltr">
-                      <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       {String(Math.floor(stageCfg.timeLimitSeconds / 60)).padStart(2, '0')}:
                       {String(stageCfg.timeLimitSeconds % 60).padStart(2, '0')}
                     </span>
                   </div>
 
-                  {/* Equipped Weapon / Boss / Recommended Power / Campaign Map */}
-                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-cyan-500/20">
+                  {/* Equipped Weapon Artwork / Boss / Recommended Power / Campaign Map */}
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-700/55">
                     <div className="flex items-center gap-3">
-                      <SciFiWeaponIcon weaponId={weaponCfg.id} className="w-8 h-5 shrink-0" />
+                      <SciFiWeaponArt weaponId={weaponCfg.id} className="w-14 h-7 shrink-0" />
                       <span className="flex items-center gap-1 text-rose-400">
                         <Skull className="w-4 h-4 shrink-0" />
                       </span>
@@ -442,8 +440,7 @@ export function TitleScreen({
                       type="button"
                       onClick={onOpenCampaignMap}
                       aria-label={t.campaign.worldMapBtn}
-                      title={t.campaign.worldMapBtn}
-                      className="min-w-[40px] min-h-[36px] px-2.5 py-1 rounded-lg bg-[#091326] hover:bg-[#16284a] border border-cyan-400/55 text-cyan-300 flex items-center justify-center cursor-pointer shrink-0"
+                      className="min-w-[40px] min-h-[36px] px-2.5 py-1 rounded-lg bg-[#0b0e14] hover:bg-[#1a2230] border border-slate-500/60 text-amber-300 flex items-center justify-center cursor-pointer shrink-0"
                     >
                       <MapIcon className="w-4 h-4 shrink-0" />
                     </button>
