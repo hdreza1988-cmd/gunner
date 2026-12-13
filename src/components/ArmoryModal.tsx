@@ -5,6 +5,7 @@ import { getAvatarOption } from '../data/avatars';
 import { EQUIPMENT_SETS, RARITY_COLORS, previewFusionResult } from '../data/equipment';
 import { WEAPONS_CATALOG, WEAPON_UPGRADE_LABELS, getWeaponUpgradeCost } from '../data/weapons';
 import { getTranslations } from '../i18n';
+import { MAX_INVENTORY_SLOTS } from '../systems/rewardSettlement';
 import { compareEquipmentReplace, computePlayerStats, getEffectiveWeaponStats } from '../systems/statCalculator';
 import {
   AbilityId,
@@ -150,24 +151,28 @@ export function ArmoryModal({
       className={
         embedded
           ? 'w-full h-full bg-[#101d36]/94 border-2 border-cyan-500/45 rounded-xl flex flex-col overflow-hidden shadow-xl'
-          : 'w-full max-w-6xl h-[92dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
+          : 'w-full max-w-6xl h-[94dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
       }
     >
       {/* Header */}
-      <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b-2 border-cyan-500/25 flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-4 min-w-0">
+      <div className="px-3 sm:px-5 py-2 sm:py-3 border-b-2 border-cyan-500/25 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
           <h2 className="font-display text-base sm:text-xl font-bold tracking-wide text-cyan-300 truncate">{t.armory.title}</h2>
-          <div className="hidden sm:flex items-center gap-3 text-xs text-slate-200 font-mono-num shrink-0">
-            <span>
+          <div className="flex items-center gap-2 sm:gap-3 text-[11px] sm:text-xs text-slate-200 font-mono-num shrink-0">
+            <span className="hidden sm:inline">
               {t.common.power} {stats.totalPower}
             </span>
-            <span className="text-cyan-500/50">·</span>
+            <span className="hidden sm:inline text-cyan-500/50">·</span>
             <span className="text-amber-400">
               {save.coins.toLocaleString()} {t.common.coins}
             </span>
-            <span className="text-cyan-500/50">·</span>
-            <span className="text-cyan-400">
+            <span className="hidden md:inline text-cyan-500/50">·</span>
+            <span className="hidden md:inline text-cyan-400">
               {save.craftingMaterials} {t.common.materials}
+            </span>
+            <span className="text-cyan-500/50">·</span>
+            <span className={save.inventory.length >= MAX_INVENTORY_SLOTS ? 'text-rose-400 font-bold' : 'text-cyan-300'} dir="ltr">
+              {save.inventory.length}/{MAX_INVENTORY_SLOTS}
             </span>
           </div>
         </div>
@@ -175,7 +180,7 @@ export function ArmoryModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg bg-[#091326] hover:bg-[#182c52] border border-cyan-500/40 text-slate-100 cursor-pointer shrink-0"
+            className="min-w-[44px] min-h-[44px] p-2 rounded-lg bg-[#091326] hover:bg-[#182c52] border border-cyan-500/40 text-slate-100 flex items-center justify-center cursor-pointer shrink-0"
             aria-label={t.common.close}
           >
             <X className="w-4 h-4" />
@@ -184,7 +189,7 @@ export function ArmoryModal({
       </div>
 
         {/* Navigation Tabs */}
-        <div className="px-4 sm:px-5 py-2 bg-[#091326] border-b border-cyan-500/25 flex items-center gap-2 overflow-x-auto shrink-0">
+        <div className="px-3 sm:px-5 py-1.5 sm:py-2 bg-[#091326] border-b border-cyan-500/25 flex items-center gap-1.5 sm:gap-2 overflow-x-auto shrink-0">
           {[
             { id: 'gear', label: t.armory.tabGear },
             { id: 'fusion', label: t.armory.tabFusion },
@@ -195,7 +200,7 @@ export function ArmoryModal({
               key={tb.id}
               type="button"
               onClick={() => setTab(tb.id as typeof tab)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                 tab === tb.id
                   ? 'bg-cyan-400 text-slate-950 border-2 border-slate-950 shadow-[0_2px_0_#083344]'
                   : 'bg-[#101d36] text-slate-200 border border-cyan-500/25 hover:bg-[#182c52]'
@@ -207,7 +212,7 @@ export function ArmoryModal({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto tactical-scroll p-4 sm:p-5">
+        <div className="flex-1 overflow-y-auto tactical-scroll p-2.5 sm:p-5">
           {tab === 'gear' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* Left: Equipped 5 Slots + Effective Stats + Active Sets */}

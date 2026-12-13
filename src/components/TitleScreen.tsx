@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Crosshair, Globe, Package, Settings, Shield, Target } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Crosshair, Globe, Map as MapIcon, Package, Settings, Shield, Target } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getAvatarOption } from '../data/avatars';
 import { StorePackage } from '../data/packages';
@@ -56,6 +56,7 @@ interface TitleScreenProps {
   selectedStage: number;
   onSelectStage: (stage: number) => void;
   onStartMission: () => void;
+  onOpenCampaignMap: () => void;
   onOpenPanel: (panel: 'profile' | 'armory' | 'store' | 'missions' | 'online' | 'settings') => void;
   armoryActions: TitleArmoryActions;
   storeActions: TitleStoreActions;
@@ -69,6 +70,7 @@ export function TitleScreen({
   selectedStage,
   onSelectStage,
   onStartMission,
+  onOpenCampaignMap,
   onOpenPanel,
   armoryActions,
   storeActions,
@@ -227,9 +229,9 @@ export function TitleScreen({
       </header>
 
       {/* Main Content: Left Vertically Stacked Tabs + Compact Deploy, Right Contextual Pane */}
-      <main className="relative z-10 flex-1 min-h-0 flex gap-2.5 sm:gap-4 px-2 sm:px-6 py-1 sm:py-2 overflow-hidden">
+      <main className="relative z-10 flex-1 min-h-0 flex gap-2 sm:gap-4 px-2 sm:px-6 py-1 sm:py-2 overflow-hidden">
         {/* Left Navigation Column: Vertically Stacked Tabs + Compact Sector Deploy */}
-        <aside className="w-40 sm:w-52 md:w-60 shrink-0 h-full min-h-0 flex flex-col justify-between gap-2 overflow-y-auto tactical-scroll pe-0.5">
+        <aside className="w-36 sm:w-52 md:w-60 shrink-0 h-full min-h-0 flex flex-col justify-between gap-1.5 sm:gap-2 overflow-y-auto tactical-scroll pe-0.5">
           <div
             role="tablist"
             aria-orientation="vertical"
@@ -245,7 +247,7 @@ export function TitleScreen({
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => handleSelectTab(tab.id)}
-                  className={`relative w-full min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border-2 text-xs sm:text-sm font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                  className={`relative w-full min-h-[36px] sm:min-h-[44px] px-2 sm:px-3.5 py-1 sm:py-2 rounded-xl border-2 text-[11px] sm:text-sm font-bold flex items-center justify-between gap-1.5 sm:gap-2 transition-colors cursor-pointer ${
                     isSelected
                       ? tab.activeClass
                       : 'bg-[#101d36]/92 hover:bg-[#16284a] border-cyan-500/35 text-slate-100'
@@ -270,13 +272,13 @@ export function TitleScreen({
           </div>
 
           {/* Compact Sector Switcher & Mission Launch Always Accessible */}
-          <div className="bg-[#101d36]/92 border-2 border-cyan-500/40 rounded-xl p-2 sm:p-2.5 space-y-1.5 sm:space-y-2 shrink-0">
+          <div className="bg-[#101d36]/92 border-2 border-cyan-500/40 rounded-xl p-1.5 sm:p-2.5 space-y-1.5 shrink-0">
             <div className="flex items-center justify-between gap-1">
               <button
                 type="button"
                 onClick={() => onSelectStage(Math.max(1, selectedStage - 1))}
                 disabled={selectedStage <= 1}
-                className="p-1.5 rounded-lg bg-[#091326] border border-cyan-500/40 text-slate-100 hover:border-cyan-400 disabled:opacity-35 cursor-pointer shrink-0"
+                className="min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] p-1 rounded-lg bg-[#091326] border border-cyan-500/40 text-slate-100 hover:border-cyan-400 disabled:opacity-35 cursor-pointer flex items-center justify-center shrink-0"
                 aria-label={`${t.title.stageLabel} -`}
               >
                 <PrevIcon className="w-3.5 h-3.5" />
@@ -284,20 +286,22 @@ export function TitleScreen({
 
               <button
                 type="button"
-                onClick={() => setActiveTab(null)}
+                onClick={onOpenCampaignMap}
                 className="min-w-0 flex-1 text-center cursor-pointer hover:opacity-90"
+                title={t.campaign.worldMapBtn}
               >
-                <div className="text-[10px] text-cyan-400 font-bold truncate">
-                  {t.title.stageLabel} {stageCfg.stageNumber}
+                <div className="text-[10px] text-cyan-400 font-bold truncate flex items-center justify-center gap-1">
+                  <span>{t.title.stageLabel} {stageCfg.stageNumber}</span>
+                  <MapIcon className="w-3 h-3 shrink-0" />
                 </div>
-                <div className="text-[11px] sm:text-xs font-bold text-slate-100 truncate">{stageTitle}</div>
+                <div className="text-[10px] sm:text-xs font-bold text-slate-100 truncate">{stageTitle}</div>
               </button>
 
               <button
                 type="button"
                 onClick={() => onSelectStage(Math.min(save.highestCompletedStage + 1, selectedStage + 1))}
                 disabled={selectedStage > save.highestCompletedStage}
-                className="p-1.5 rounded-lg bg-[#091326] border border-cyan-500/40 text-slate-100 hover:border-cyan-400 disabled:opacity-35 cursor-pointer shrink-0"
+                className="min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] p-1 rounded-lg bg-[#091326] border border-cyan-500/40 text-slate-100 hover:border-cyan-400 disabled:opacity-35 cursor-pointer flex items-center justify-center shrink-0"
                 aria-label={`${t.title.stageLabel} +`}
               >
                 <NextIcon className="w-3.5 h-3.5" />
@@ -307,7 +311,7 @@ export function TitleScreen({
             <button
               type="button"
               onClick={handleDeploy}
-              className="w-full py-2 sm:py-2.5 px-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 active:translate-y-0.5 text-slate-950 font-display text-sm sm:text-base font-bold tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 border-2 border-slate-950 shadow-[0_3px_0_#083344] cursor-pointer"
+              className="w-full min-h-[38px] sm:min-h-[44px] py-1.5 sm:py-2 px-2.5 sm:px-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 active:translate-y-0.5 text-slate-950 font-display text-xs sm:text-base font-bold tracking-wider uppercase transition-all flex items-center justify-center gap-1.5 border-2 border-slate-950 shadow-[0_3px_0_#083344] cursor-pointer"
             >
               <Crosshair className="w-4 h-4 shrink-0" />
               <span className="truncate">{t.title.deployBtn}</span>
@@ -411,17 +415,28 @@ export function TitleScreen({
                   {t.title.tagline}
                 </p>
 
-                <div className="bg-[#101d36]/88 border-2 border-cyan-500/40 rounded-xl p-3 sm:p-4 max-w-lg space-y-2 shadow-xl shadow-slate-950/60">
+                <div className="bg-[#101d36]/88 border-2 border-cyan-500/40 rounded-xl p-2.5 sm:p-4 max-w-lg space-y-2 shadow-xl shadow-slate-950/60">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-cyan-400 tracking-wide">
-                      {t.title.stageLabel} {stageCfg.stageNumber} <span aria-hidden="true">·</span> {biomeLabel}
+                    <span className="text-xs font-bold text-cyan-400 tracking-wide truncate">
+                      {t.title.stageLabel} {stageCfg.stageNumber} <span aria-hidden="true">·</span> {biomeLabel} <span aria-hidden="true">·</span>{' '}
+                      {t.campaign.objectives[stageCfg.objectiveType]}
                     </span>
-                    <span className="text-xs font-mono-num text-slate-300 tabular-nums" dir="ltr">
+                    <span className="text-xs font-mono-num text-slate-300 tabular-nums shrink-0" dir="ltr">
                       {String(Math.floor(stageCfg.timeLimitSeconds / 60)).padStart(2, '0')}:
                       {String(stageCfg.timeLimitSeconds % 60).padStart(2, '0')}
                     </span>
                   </div>
-                  <div className="text-sm sm:text-lg font-bold text-slate-100">{stageTitle}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-sm sm:text-lg font-bold text-slate-100 truncate">{stageTitle}</div>
+                    <button
+                      type="button"
+                      onClick={onOpenCampaignMap}
+                      className="min-h-[36px] sm:min-h-[40px] px-2.5 py-1 rounded-lg bg-[#091326] hover:bg-[#16284a] border border-cyan-400/55 text-cyan-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <MapIcon className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <span>{t.campaign.worldMapBtn}</span>
+                    </button>
+                  </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300 pt-1 border-t border-cyan-500/20">
                     <span>
                       {t.title.bossLabel}: <strong className="text-rose-300">{bossName}</strong>

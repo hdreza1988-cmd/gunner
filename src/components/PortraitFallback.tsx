@@ -1,7 +1,7 @@
 import { Maximize2, RotateCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getTranslations } from '../i18n';
-import { isMobileLikeViewport, isPortraitViewport, tryLockLandscape } from '../systems/orientation';
+import { tryEnterImmersiveFullscreen, isMobileLikeViewport, isPortraitViewport, tryLockLandscape } from '../systems/orientation';
 import { LanguageCode } from '../types/game';
 
 interface PortraitFallbackProps {
@@ -47,7 +47,7 @@ export function PortraitFallback({ language }: PortraitFallbackProps) {
   if (!isPortrait || dismissed) return null;
 
   const handleLockClick = async () => {
-    const status = await tryLockLandscape();
+    const status = await tryEnterImmersiveFullscreen();
     if (status !== 'locked') {
       setLockAttemptedMsg(true);
     }
@@ -83,7 +83,7 @@ export function PortraitFallback({ language }: PortraitFallbackProps) {
           <button
             type="button"
             onClick={handleLockClick}
-            className="w-full py-2.5 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-2 border-slate-950 shadow-[0_3px_0_#083344] font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-2 border-slate-950 shadow-[0_3px_0_#083344] font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
           >
             <Maximize2 className="w-4 h-4" />
             <span>{t.orientation.lockLandscapeBtn}</span>
@@ -92,7 +92,7 @@ export function PortraitFallback({ language }: PortraitFallbackProps) {
           <button
             type="button"
             onClick={() => setDismissed(true)}
-            className="w-full py-2 px-4 rounded-xl bg-[#091326] hover:bg-[#16284a] border border-cyan-500/35 text-slate-200 text-xs font-medium cursor-pointer"
+            className="w-full min-h-[44px] py-2 px-4 rounded-xl bg-[#091326] hover:bg-[#16284a] border border-cyan-500/35 text-slate-200 text-xs font-medium cursor-pointer"
           >
             {t.orientation.continueAnywayBtn}
           </button>

@@ -7,6 +7,12 @@ import {
   StageResult,
 } from '../types/game';
 
+export const MAX_INVENTORY_SLOTS = 60;
+
+export function hasInventoryCapacity(save: SaveData, incomingCount = 1): boolean {
+  return save.inventory.length + incomingCount <= MAX_INVENTORY_SLOTS;
+}
+
 export interface ImmediateLootPayload {
   coins?: number;
   gems?: number;
@@ -85,6 +91,9 @@ export function applyImmediateLoot(prev: SaveData, payload: ImmediateLootPayload
   const scoreDelta = Math.max(0, Math.round(payload.score ?? 0));
   const materialsDelta = Math.max(0, Math.round(payload.materials ?? 0));
 
+  const canFitItem = Boolean(payload.item && prev.inventory.length < MAX_INVENTORY_SLOTS);
+  const nextInventory = canFitItem && payload.item ? [payload.item, ...prev.inventory] : prev.inventory;
+
   let next: SaveData = {
     ...prev,
     coins: prev.coins + coinsDelta,
@@ -93,7 +102,7 @@ export function applyImmediateLoot(prev: SaveData, payload: ImmediateLootPayload
     craftingMaterials: prev.craftingMaterials + materialsDelta,
     keys: nextKeys,
     keyPityCounter: nextPity,
-    inventory: payload.item ? [payload.item, ...prev.inventory] : prev.inventory,
+    inventory: nextInventory,
     openedRuins:
       payload.ruinOpenedId && !prev.openedRuins.includes(payload.ruinOpenedId)
         ? [...prev.openedRuins, payload.ruinOpenedId]
@@ -130,7 +139,7 @@ export function applyImmediateLoot(prev: SaveData, payload: ImmediateLootPayload
     coins_earned: coinsDelta || undefined,
     damage_dealt: payload.damageDealt || undefined,
     ruins_opened: payload.ruinOpenedId ? 1 : undefined,
-    equipment_collected: payload.item ? 1 : undefined,
+    equipment_collected: canFitItem ? 1 : undefined,
   });
 
   return next;

@@ -26,14 +26,14 @@ export function StageResultsModal({
 
   return (
     <div dir={t.meta.dir} className="fixed inset-0 z-40 bg-[#050a14]/86 flex items-center justify-center p-2 sm:p-4 safe-area-overlay">
-      <div className="w-full max-w-2xl bg-[#101d36] border-2 border-cyan-500/55 rounded-xl p-4 sm:p-6 space-y-4 sm:space-y-5 max-h-[92dvh] overflow-y-auto tactical-scroll shadow-2xl">
+      <div className="w-full max-w-2xl bg-[#101d36] border-2 border-cyan-500/55 rounded-xl p-3 sm:p-6 space-y-3 sm:space-y-5 max-h-[94dvh] overflow-y-auto tactical-scroll shadow-2xl">
         {/* Header */}
-        <div className="flex items-start justify-between border-b-2 border-cyan-500/25 pb-3 sm:pb-4 gap-3">
+        <div className="flex items-start justify-between border-b-2 border-cyan-500/25 pb-2.5 sm:pb-4 gap-2 sm:gap-3">
           <div>
             <div className={`text-xs font-bold tracking-wider ${result.victory ? 'text-emerald-400' : 'text-rose-400'}`}>
               {t.hud.stage} {result.stageNumber} · {result.victory ? t.results.accomplished : t.results.failed}
             </div>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-100 mt-1">{stageTitle}</h2>
+            <h2 className="font-display text-xl sm:text-3xl font-bold text-slate-100 mt-0.5 sm:mt-1">{stageTitle}</h2>
           </div>
           {(result.newBestStage || result.newBestScore) && (
             <span className="text-xs font-bold text-cyan-300 shrink-0">{t.results.newRecord}</span>
@@ -41,7 +41,7 @@ export function StageResultsModal({
         </div>
 
         {/* Combat Breakdown Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 text-xs">
           <div className="bg-[#091326] border border-cyan-500/30 rounded-lg p-3">
             <div className="text-slate-400">{t.results.completionTime}</div>
             <div className="text-base font-mono-num font-bold text-slate-100 mt-1" dir="ltr">
@@ -127,11 +127,11 @@ export function StageResultsModal({
         )}
 
         {/* Actions */}
-        <div className="flex flex-wrap items-center justify-end gap-2.5 sm:gap-3 pt-2 border-t border-cyan-500/20">
+        <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3 pt-2 border-t border-cyan-500/20">
           <button
             type="button"
             onClick={onReturnBase}
-            className="px-4 py-2 rounded-xl bg-[#091326] hover:bg-[#182c52] border border-cyan-500/35 text-slate-100 text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer"
+            className="min-h-[44px] px-3.5 sm:px-4 py-2 rounded-xl bg-[#091326] hover:bg-[#182c52] border border-cyan-500/35 text-slate-100 text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer"
           >
             <Shield className="w-4 h-4" />
             <span>{t.results.baseBtn}</span>
@@ -139,7 +139,7 @@ export function StageResultsModal({
           <button
             type="button"
             onClick={onRetryStage}
-            className="px-4 py-2 rounded-xl bg-[#091326] hover:bg-[#182c52] border border-cyan-500/35 text-slate-100 text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer"
+            className="min-h-[44px] px-3.5 sm:px-4 py-2 rounded-xl bg-[#091326] hover:bg-[#182c52] border border-cyan-500/35 text-slate-100 text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
             <span>{t.results.replayBtn}</span>
@@ -148,7 +148,7 @@ export function StageResultsModal({
             <button
               type="button"
               onClick={onContinueNext}
-              className="px-5 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-2 border-slate-950 shadow-[0_3px_0_#083344] text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer"
+              className="min-h-[44px] px-4 sm:px-5 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-2 border-slate-950 shadow-[0_3px_0_#083344] text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer"
             >
               <span>
                 {t.results.nextStageBtn} ({result.stageNumber + 1})

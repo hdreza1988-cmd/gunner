@@ -48,14 +48,14 @@ export function StoreModal({
       className={
         embedded
           ? 'w-full h-full bg-[#101d36]/94 border-2 border-cyan-500/45 rounded-xl flex flex-col overflow-hidden shadow-xl'
-          : 'w-full max-w-6xl h-[92dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
+          : 'w-full max-w-6xl h-[94dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
       }
     >
       {/* Header */}
-      <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b-2 border-cyan-500/25 flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-4 min-w-0">
+      <div className="px-3 sm:px-5 py-2 sm:py-3 border-b-2 border-cyan-500/25 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
           <h2 className="font-display text-base sm:text-xl font-bold tracking-wide text-violet-300 truncate">{t.store.title}</h2>
-          <div className="flex items-center gap-3 text-xs font-mono-num shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 text-[11px] sm:text-xs font-mono-num shrink-0">
             <span className="text-amber-400 font-bold">
               {save.coins.toLocaleString()} {t.common.coins}
             </span>
@@ -68,7 +68,7 @@ export function StoreModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg bg-[#091326] hover:bg-[#182c52] border border-cyan-500/40 text-slate-100 cursor-pointer shrink-0"
+            className="min-w-[44px] min-h-[44px] p-2 rounded-lg bg-[#091326] hover:bg-[#182c52] border border-cyan-500/40 text-slate-100 flex items-center justify-center cursor-pointer shrink-0"
             aria-label={t.common.close}
           >
             <X className="w-4 h-4" />
@@ -77,7 +77,7 @@ export function StoreModal({
       </div>
 
         {/* Section Tabs */}
-        <div className="px-4 sm:px-5 py-2 bg-[#091326] border-b border-cyan-500/25 flex items-center gap-2 overflow-x-auto shrink-0">
+        <div className="px-3 sm:px-5 py-1.5 sm:py-2 bg-[#091326] border-b border-cyan-500/25 flex items-center gap-1.5 sm:gap-2 overflow-x-auto shrink-0">
           {[
             { id: 'packages', label: t.store.tabPackages },
             { id: 'weapons', label: t.store.tabWeapons },
@@ -88,7 +88,7 @@ export function StoreModal({
               key={s.id}
               type="button"
               onClick={() => setSection(s.id as typeof section)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                 section === s.id
                   ? 'bg-cyan-400 text-slate-950 border-2 border-slate-950 shadow-[0_2px_0_#083344]'
                   : 'bg-[#101d36] text-slate-200 border border-cyan-500/25 hover:bg-[#182c52]'
@@ -100,7 +100,7 @@ export function StoreModal({
         </div>
 
         {/* Store Body */}
-        <div className="flex-1 overflow-y-auto tactical-scroll p-4 sm:p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto tactical-scroll p-2.5 sm:p-5 space-y-4">
           {lastOpenResult && (
             <div className="bg-[#091326] border-2 border-emerald-400/80 rounded-xl p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">

@@ -214,6 +214,64 @@ export function ensureBaseTextures(scene: Phaser.Scene) {
     c.refresh();
   }
 
+  // World-space cartoon padlock icon for locked ruins & sealed vaults
+  if (!texManager.exists('tex_lock_icon')) {
+    const c = scene.textures.createCanvas('tex_lock_icon', 36, 36)!;
+    const ctx = c.getContext();
+    // Soft amber halo
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
+    ctx.beginPath();
+    ctx.arc(18, 19, 15, 0, Math.PI * 2);
+    ctx.fill();
+    // Shackle loop
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#07101f';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(18, 14, 6.5, Math.PI, 0, false);
+    ctx.stroke();
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(18, 14, 6.5, Math.PI, 0, false);
+    ctx.stroke();
+    // Padlock body
+    ctx.fillStyle = '#f59e0b';
+    ctx.strokeStyle = '#07101f';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(9, 15, 18, 15, 4);
+    ctx.fill();
+    ctx.stroke();
+    // Specular highlight & keyhole
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(11.5, 17, 5, 3);
+    ctx.fillStyle = '#07101f';
+    ctx.beginPath();
+    ctx.arc(18, 21.5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(17, 22, 2, 4.5);
+    c.refresh();
+  }
+
+  // Plasma magazine battery cell for synchronized reload animation
+  if (!texManager.exists('tex_mag_cell')) {
+    const c = scene.textures.createCanvas('tex_mag_cell', 18, 12)!;
+    const ctx = c.getContext();
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#07101f';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(2, 2, 14, 8, 2.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(4.5, 4, 9, 4);
+    ctx.fillStyle = '#ecfeff';
+    ctx.fillRect(5.5, 4.5, 5, 1.8);
+    c.refresh();
+  }
+
   // Safe emergency fallback textures ONLY if PNG asset failed to preload
   const biomes: BiomeType[] = ['forest', 'city', 'base', 'industrial', 'desert', 'restricted'];
   for (const biome of biomes) {

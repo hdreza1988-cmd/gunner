@@ -88,17 +88,17 @@ export function SettingsModal({
       className={
         embedded
           ? 'w-full h-full bg-[#101d36]/94 border-2 border-cyan-500/45 rounded-xl flex flex-col overflow-hidden shadow-xl'
-          : 'w-full max-w-4xl max-h-[92dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
+          : 'w-full max-w-4xl max-h-[94dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
       }
     >
       {/* Header */}
-      <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b-2 border-cyan-500/25 flex items-center justify-between shrink-0">
+      <div className="px-3 sm:px-5 py-2 sm:py-3 border-b-2 border-cyan-500/25 flex items-center justify-between shrink-0">
         <h2 className="font-display text-base sm:text-xl font-bold tracking-wide text-cyan-300 truncate">{t.settings.title}</h2>
         {onClose && !embedded && (
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg bg-[#091326] hover:bg-[#182c52] border border-cyan-500/40 text-slate-100 cursor-pointer shrink-0"
+            className="min-w-[44px] min-h-[44px] p-2 rounded-lg bg-[#091326] hover:bg-[#182c52] border border-cyan-500/40 text-slate-100 flex items-center justify-center cursor-pointer shrink-0"
             aria-label={t.common.close}
           >
             <X className="w-4 h-4" />
@@ -107,7 +107,7 @@ export function SettingsModal({
       </div>
 
       {/* Category Tabs */}
-      <div className="px-3.5 sm:px-5 py-2 bg-[#091326]/70 border-b border-cyan-500/25 flex items-center gap-2 overflow-x-auto tactical-scroll shrink-0">
+      <div className="px-3 sm:px-5 py-1.5 sm:py-2 bg-[#091326]/70 border-b border-cyan-500/25 flex items-center gap-1.5 sm:gap-2 overflow-x-auto tactical-scroll shrink-0">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -116,7 +116,7 @@ export function SettingsModal({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 active
                   ? 'bg-cyan-400 text-slate-950'
                   : 'bg-[#101d36] text-slate-300 border border-cyan-500/25 hover:border-cyan-400/60'
@@ -130,7 +130,7 @@ export function SettingsModal({
       </div>
 
       {/* Tab Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto tactical-scroll p-3.5 sm:p-5 space-y-4 text-xs">
+      <div className="flex-1 min-h-0 overflow-y-auto tactical-scroll p-2.5 sm:p-5 space-y-4 text-xs">
         {activeTab === 'language' && (
           <section className="bg-[#091326] border-2 border-cyan-500/30 rounded-xl p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">

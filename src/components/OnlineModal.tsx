@@ -123,11 +123,11 @@ export function OnlineModal({
       className={
         embedded
           ? 'w-full h-full bg-[#101d36]/94 border-2 border-cyan-500/45 rounded-xl flex flex-col overflow-hidden shadow-xl'
-          : 'w-full max-w-4xl max-h-[90dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
+          : 'w-full max-w-4xl max-h-[94dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl'
       }
     >
       {/* Header */}
-      <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 border-b-2 border-cyan-500/25 flex items-center justify-between gap-3 shrink-0">
+      <div className="px-3 sm:px-5 py-2 sm:py-3 border-b-2 border-cyan-500/25 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
           <div className="min-w-0">
@@ -145,7 +145,7 @@ export function OnlineModal({
             type="button"
             onClick={refresh}
             disabled={loading}
-            className="px-3 py-1.5 rounded-lg bg-[#091326] hover:bg-[#182c52] border border-cyan-500/40 text-cyan-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#091326] hover:bg-[#182c52] border border-cyan-500/40 text-cyan-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">{t.records.refreshBtn}</span>
@@ -154,7 +154,7 @@ export function OnlineModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-lg bg-[#091326] hover:bg-[#182c52] border border-cyan-500/40 text-slate-100 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] p-2 rounded-lg bg-[#091326] hover:bg-[#182c52] border border-cyan-500/40 text-slate-100 flex items-center justify-center cursor-pointer"
               aria-label={t.common.close}
             >
               <X className="w-4 h-4" />
@@ -164,7 +164,7 @@ export function OnlineModal({
       </div>
 
       {/* 3 Ranking Tabs */}
-      <div className="px-3.5 sm:px-5 py-2 bg-[#091326]/75 border-b border-cyan-500/20 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+      <div className="px-3 sm:px-5 py-1.5 sm:py-2 bg-[#091326]/75 border-b border-cyan-500/20 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
         <div role="tablist" className="flex items-center gap-1.5 overflow-x-auto tactical-scroll">
           {rankingTabs.map((tab) => {
             const Icon = tab.icon;
@@ -176,7 +176,7 @@ export function OnlineModal({
                 aria-selected={active}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                className={`min-h-[40px] px-3 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
                   active
                     ? 'bg-cyan-400 text-slate-950'
                     : 'bg-[#101d36] text-slate-300 border border-cyan-500/25 hover:border-cyan-400/60'

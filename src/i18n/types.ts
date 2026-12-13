@@ -341,6 +341,38 @@ export interface TranslationBundle {
     eventHoldZone: string;
     enteredBuilding: string;
     buildingLootCollected: string;
+    needKeyShort: string;
+    inventoryFull: string;
+    weatherShift: string;
+  };
+  campaign: {
+    worldMapBtn: string;
+    worldMapTitle: string;
+    regionsTitle: string;
+    regionLabel: string;
+    lockedLabel: string;
+    unlockedLabel: string;
+    unlockAtStage: string;
+    unlockAtPrevStage: string;
+    selectSector: string;
+    launchSector: string;
+    objectiveLabel: string;
+    objectives: {
+      elimination: string;
+      speed_assault: string;
+      elite_hunt: string;
+      siege_defense: string;
+    };
+    regionNames: [string, string, string, string, string, string];
+  };
+  tutorials: {
+    move: string;
+    shoot: string;
+    reload: string;
+    auto_loot: string;
+    auto_door: string;
+    locked_ruin: string;
+    ability: string;
   };
   enums: {
     rarities: Record<Rarity, string>;

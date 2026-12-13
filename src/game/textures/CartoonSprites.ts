@@ -387,18 +387,26 @@ function drawHeroFrame(ctx: CanvasRenderingContext2D, frameIdx: number, pal: Her
 
   // State-specific visual cues
   if (isReload) {
-    const pulse = (frameIdx - 23) / 3;
+    const phase = frameIdx - 23; // 0..3
+    const arcRadius = 9 + Math.sin((phase / 3) * Math.PI) * 5;
     ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.4;
     ctx.setLineDash([4, 3]);
     ctx.beginPath();
-    ctx.arc(18, 0, 9 + pulse * 4, 0, Math.PI * 2);
+    ctx.arc(17, 2, arcRadius, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = '#67e8f9';
+    // Energy cell moving out (frames 23-24) then seating back into receiver (frames 25-26)
+    const magOffsetY = phase <= 1 ? 4 + phase * 6 : 10 - (phase - 1) * 5;
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#07101f';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.roundRect(15, -3 + pulse * 2, 7, 5, 2);
+    ctx.roundRect(13, magOffsetY - 3, 9, 6, 2);
     ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#67e8f9';
+    ctx.fillRect(15, magOffsetY - 1.5, 5, 3);
   } else if (isInteract) {
     const r = 7 + (frameIdx - 33) * 4;
     ctx.strokeStyle = '#22d3ee';

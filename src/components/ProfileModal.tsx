@@ -58,9 +58,9 @@ export function ProfileModal({
 
   return (
     <div dir={t.meta.dir} className="fixed inset-0 z-50 bg-[#050a14]/84 flex items-center justify-center p-2 sm:p-6 safe-area-overlay">
-      <div className="w-full max-w-5xl max-h-[92dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl">
+      <div className="w-full max-w-5xl max-h-[94dvh] bg-[#101d36] border-2 border-cyan-500/50 rounded-xl flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
-        <div className="px-4 sm:px-5 py-3 border-b-2 border-cyan-500/25 flex items-center justify-between shrink-0">
+        <div className="px-3 sm:px-5 py-2 sm:py-3 border-b-2 border-cyan-500/25 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <img
               src={currentAvatar.src}
@@ -69,7 +69,7 @@ export function ProfileModal({
               className="w-9 h-9 rounded-lg object-cover border-2 border-cyan-400 bg-[#091326] shrink-0"
             />
             <div className="min-w-0">
-              <h2 className="font-display text-lg sm:text-2xl font-bold tracking-wide text-cyan-300 truncate">{t.profile.title}</h2>
+              <h2 className="font-display text-base sm:text-2xl font-bold tracking-wide text-cyan-300 truncate">{t.profile.title}</h2>
               <div className="text-[11px] text-slate-400 font-mono-num truncate">
                 {t.profile.playerIdLabel}: {save.playerId} <span aria-hidden="true">·</span> {save.callsign}
               </div>
@@ -78,7 +78,7 @@ export function ProfileModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg bg-[#091326] hover:bg-[#182c52] border border-cyan-500/40 text-slate-100 cursor-pointer shrink-0"
+            className="min-w-[44px] min-h-[44px] p-2 rounded-lg bg-[#091326] hover:bg-[#182c52] border border-cyan-500/40 text-slate-100 flex items-center justify-center cursor-pointer shrink-0"
             aria-label={t.common.close}
           >
             <X className="w-4 h-4" />
@@ -86,7 +86,7 @@ export function ProfileModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto tactical-scroll p-4 sm:p-5 space-y-5 text-xs">
+        <div className="flex-1 overflow-y-auto tactical-scroll p-3 sm:p-5 space-y-4 sm:space-y-5 text-xs">
           {/* Top Row: Identity / Avatar Selector + Firebase Account Login */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* Avatar & Name Editor */}

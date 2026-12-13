@@ -109,6 +109,7 @@ export function createInitialSaveData(): SaveData {
     completedWorldEvents: [],
     lootedBuildingContainers: [],
     clearedBuildings: [],
+    completedTutorials: [],
     missionsCycleKeys: {
       daily: dailyKey,
       weekly: weeklyKey,
@@ -193,6 +194,7 @@ export function migrateSaveData(raw: Partial<SaveData>): SaveData {
       ? raw.lootedBuildingContainers
       : base.lootedBuildingContainers,
     clearedBuildings: Array.isArray(raw.clearedBuildings) ? raw.clearedBuildings : base.clearedBuildings,
+    completedTutorials: Array.isArray(raw.completedTutorials) ? raw.completedTutorials : base.completedTutorials,
     records: {
       ...base.records,
       ...(raw.records ?? {}),

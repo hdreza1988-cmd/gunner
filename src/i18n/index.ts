@@ -1,3 +1,4 @@
+import { CAMPAIGN_REGIONS, LEVELS_PER_REGION, getRegionForStage } from '../data/campaign';
 import { AbilityId, BuildingType, KeyType, LanguageCode } from '../types/game';
 import { AR_BUNDLE } from './locales/ar';
 import { EN_BUNDLE } from './locales/en';
@@ -75,10 +76,12 @@ export function formatTemplate(tpl: string, vars: Record<string, string | number
 
 export function getLocalizedStageTitle(lang: LanguageCode, stageNumber: number): string {
   const b = getTranslations(lang);
-  const idx = (stageNumber - 1) % b.catalog.stages.length;
-  const tier = Math.floor((stageNumber - 1) / b.catalog.stages.length);
-  const base = b.catalog.stages[idx] ?? EN_BUNDLE.catalog.stages[idx];
-  return tier > 0 ? `${base} · ${tier + 1}` : base;
+  const safeStage = Math.max(1, Math.floor(stageNumber));
+  const region = getRegionForStage(safeStage);
+  const levelInRegion = ((safeStage - 1) % LEVELS_PER_REGION) + 1;
+  const cycle = Math.floor((safeStage - 1) / (CAMPAIGN_REGIONS.length * LEVELS_PER_REGION));
+  const regionName = b.campaign.regionNames[region.index] ?? EN_BUNDLE.campaign.regionNames[region.index];
+  return cycle > 0 ? `${regionName} · ${levelInRegion} (+${cycle})` : `${regionName} · ${levelInRegion}`;
 }
 
 export function getLocalizedRuinName(lang: LanguageCode, ruinType: KeyType, variantIdx: number): string {

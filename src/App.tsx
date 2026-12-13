@@ -1,6 +1,7 @@
 import { User, onAuthStateChanged } from 'firebase/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArmoryModal } from './components/ArmoryModal';
+import { CampaignMapModal } from './components/CampaignMapModal';
 import { CombatHUD } from './components/CombatHUD';
 import { MobileControls } from './components/MobileControls';
 import { MissionsModal } from './components/MissionsModal';
@@ -29,22 +30,27 @@ import {
   signOutAccount,
   syncPlayerAndLeaderboard,
 } from './systems/cloudSync';
+import { isMobileLikeViewport, tryEnterImmersiveFullscreen } from './systems/orientation';
 import { loadSaveData, persistSaveData, resetSaveData } from './systems/persistence';
 import { applyImmediateLoot, incrementSaveMissions, settleStageCompletion } from './systems/rewardSettlement';
+import { markTutorialCompleted } from './systems/tutorialSystem';
 import {
   AbilityId,
   CharacterUpgradeKey,
   EquipmentItem,
+  GameNotification,
   GameScreen,
   GameSettings,
   HudSnapshot,
   KeyType,
   MissionMetric,
+  NotificationIconKind,
   Rarity,
   SaveData,
   StageResult,
   TargetPriority,
   TempUpgradeOption,
+  TutorialStepId,
   WeaponUpgradeKey,
 } from './types/game';
 
@@ -90,7 +96,7 @@ export default function App() {
 
   const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
   const [selectedStage, setSelectedStage] = useState(1);
-  const [activePanel, setActivePanel] = useState<'profile' | 'armory' | 'store' | 'missions' | 'online' | 'settings' | null>(null);
+  const [activePanel, setActivePanel] = useState<'profile' | 'armory' | 'store' | 'missions' | 'online' | 'settings' | 'campaign' | null>(null);
 
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
@@ -101,11 +107,12 @@ export default function App() {
   const lastSyncedFingerprintRef = useRef<string>('');
 
   const [hud, setHud] = useState<HudSnapshot | null>(null);
-  const [toast, setToast] = useState<{ message: string; tone: 'info' | 'loot' | 'warning' } | null>(null);
+  const [notifications, setNotifications] = useState<GameNotification[]>([]);
+  const [activeTutorial, setActiveTutorial] = useState<TutorialStepId | null>(null);
   const [checkpointOptions, setCheckpointOptions] = useState<TempUpgradeOption[] | null>(null);
   const [stageResult, setStageResult] = useState<StageResult | null>(null);
 
-  const toastTimerRef = useRef<number | null>(null);
+  const notifDedupRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     let cancelled = false;
@@ -177,8 +184,24 @@ export default function App() {
 
   const hasSave = Boolean(save);
   useEffect(() => {
-    audioSystem.setTitleMusicActive(hasSave && screen === 'TITLE_MENU');
-    return () => audioSystem.setTitleMusicActive(false);
+    if (!hasSave) {
+      audioSystem.setMusicMode('off');
+      audioSystem.setEnvironmentAudio(null, false);
+      return;
+    }
+    if (screen === 'TITLE_MENU') {
+      audioSystem.setMusicMode('title');
+      audioSystem.setEnvironmentAudio(null, false);
+    } else if (screen === 'PLAYING') {
+      audioSystem.setMusicMode('combat');
+    } else {
+      audioSystem.setMusicMode('off');
+      audioSystem.setEnvironmentAudio(null, false);
+    }
+    return () => {
+      audioSystem.setMusicMode('off');
+      audioSystem.setEnvironmentAudio(null, false);
+    };
   }, [hasSave, screen]);
 
   const flushCloudSync = useCallback(async (nextSave: SaveData) => {
@@ -241,11 +264,28 @@ export default function App() {
     sceneRef.current?.setTouchFire(held);
   }, []);
 
-  const showToast = useCallback((message: string, tone: 'info' | 'loot' | 'warning' = 'info') => {
-    setToast({ message, tone });
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
-  }, []);
+  const showToast = useCallback(
+    (
+      message: string,
+      tone: 'info' | 'loot' | 'warning' = 'info',
+      icon: NotificationIconKind = tone === 'warning' ? 'warning' : tone === 'loot' ? 'loot' : 'info',
+      dedupeKey?: string
+    ) => {
+      const key = dedupeKey || `${tone}:${icon}:${message}`;
+      const now = Date.now();
+      const last = notifDedupRef.current.get(key) ?? 0;
+      if (now - last < 3200) return;
+      notifDedupRef.current.set(key, now);
+
+      const id = `${key}_${now}`;
+      const note: GameNotification = { id, dedupeKey: key, message, tone, icon, createdAt: now };
+      setNotifications((prev) => [...prev.filter((n) => n.dedupeKey !== key).slice(-1), note]);
+      window.setTimeout(() => {
+        setNotifications((prev) => prev.filter((n) => n.id !== id));
+      }, 2600);
+    },
+    []
+  );
 
   // Esc key to pause/resume during gameplay
   useEffect(() => {
@@ -277,6 +317,8 @@ export default function App() {
     },
     onStageFinished: (result) => {
       setStageResult(result);
+      setActiveTutorial(null);
+      setNotifications([]);
       setScreen('STAGE_RESULTS');
       if (saveRef.current) {
         const settled = settleStageCompletion(saveRef.current, result);
@@ -291,16 +333,25 @@ export default function App() {
       commitSave((prev) => applyImmediateLoot(prev, payload));
     },
     onToast: showToast,
+    onTutorialHint: (stepId) => setActiveTutorial(stepId),
+    onCompleteTutorial: (stepId) => {
+      commitSave((prev) => markTutorialCompleted(prev, stepId));
+    },
   };
 
   const handleStartMission = useCallback(
     (stageNum = selectedStage) => {
       if (!saveRef.current) return;
       audioSystem.playUiClick(680);
+      if (isMobileLikeViewport()) {
+        tryEnterImmersiveFullscreen().catch(() => {});
+      }
       saveRef.current = { ...saveRef.current, currentStage: stageNum };
       commitSave((prev) => ({ ...prev, currentStage: stageNum }));
       setStageResult(null);
       setCheckpointOptions(null);
+      setNotifications([]);
+      setActiveTutorial(null);
       setActivePanel(null);
       setScreen('PLAYING');
       // Only restart directly if Phaser is already mounted and active (e.g. from Stage Results).
@@ -610,6 +661,10 @@ export default function App() {
           selectedStage={selectedStage}
           onSelectStage={setSelectedStage}
           onStartMission={() => handleStartMission(selectedStage)}
+          onOpenCampaignMap={() => {
+            audioSystem.playUiClick();
+            setActivePanel('campaign');
+          }}
           onOpenPanel={(panel) => {
             audioSystem.playUiClick();
             setActivePanel(panel);
@@ -640,7 +695,9 @@ export default function App() {
               <CombatHUD
                 hud={hud}
                 save={save}
-                toast={toast}
+                notifications={notifications}
+                activeTutorial={activeTutorial}
+                onDismissTutorial={() => setActiveTutorial(null)}
                 onPause={() => {
                   sceneRef.current?.setSimulationPaused(true);
                   setScreen('PAUSED');
@@ -853,6 +910,22 @@ export default function App() {
           save={save}
           onClose={() => setActivePanel(null)}
           {...settingsActions}
+        />
+      )}
+
+      {activePanel === 'campaign' && (
+        <CampaignMapModal
+          save={save}
+          selectedStage={selectedStage}
+          onSelectStage={(stage) => {
+            audioSystem.playUiClick();
+            setSelectedStage(stage);
+          }}
+          onLaunchStage={(stage) => {
+            setSelectedStage(stage);
+            handleStartMission(stage);
+          }}
+          onClose={() => setActivePanel(null)}
         />
       )}
     </div>

@@ -163,8 +163,60 @@ export interface EnemyConfig {
 }
 
 export type BiomeType = 'forest' | 'city' | 'base' | 'industrial' | 'desert' | 'restricted';
-export type WeatherType = 'clear' | 'rain' | 'snow' | 'fog' | 'storm' | 'night' | 'sandstorm';
+
+export type SeasonEnvironmentType =
+  | 'spring'
+  | 'summer'
+  | 'autumn'
+  | 'winter_snow'
+  | 'heavy_rain'
+  | 'dense_fog';
+
+export type WeatherType =
+  | SeasonEnvironmentType
+  | 'clear'
+  | 'rain'
+  | 'snow'
+  | 'fog'
+  | 'storm'
+  | 'night'
+  | 'sandstorm';
+
 export type KeyType = 'shelter' | 'weapon_storage' | 'vault' | 'classified';
+
+export type TutorialStepId =
+  | 'move'
+  | 'shoot'
+  | 'reload'
+  | 'auto_loot'
+  | 'auto_door'
+  | 'locked_ruin'
+  | 'ability';
+
+export type NotificationIconKind = 'info' | 'loot' | 'warning' | 'lock' | 'inventory' | 'weather' | 'boss';
+
+export interface GameNotification {
+  id: string;
+  dedupeKey: string;
+  message: string;
+  tone: 'info' | 'loot' | 'warning';
+  icon: NotificationIconKind;
+  createdAt: number;
+}
+
+export type LevelLayoutVariant = 'open_frontier' | 'corridor_gauntlet' | 'outpost_cluster' | 'ruin_sector';
+
+export interface CampaignRegionConfig {
+  id: string;
+  index: number; // 0..5
+  biome: BiomeType;
+  accentColor: string;
+  startStage: number;
+  endStage: number;
+  unlockRequirementStage: number; // highestCompletedStage needed to unlock this region
+  bossId: string;
+  preferredEnvironments: SeasonEnvironmentType[];
+}
 
 export interface RuinData {
   id: string;
@@ -297,9 +349,15 @@ export interface StageWaveConfig {
 
 export interface StageConfig {
   stageNumber: number;
+  regionId: string;
+  regionIndex: number;
+  levelInRegion: number;
   name: string;
   biome: BiomeType;
-  weather: WeatherType;
+  weather: SeasonEnvironmentType;
+  layoutVariant: LevelLayoutVariant;
+  spawnOffset: { x: number; y: number };
+  objectiveType: 'elimination' | 'speed_assault' | 'elite_hunt' | 'siege_defense';
   timeLimitSeconds: number;
   waves: StageWaveConfig[];
   bossId: string;
@@ -391,6 +449,7 @@ export interface SaveData {
   completedWorldEvents: string[];
   lootedBuildingContainers: string[];
   clearedBuildings: string[];
+  completedTutorials?: TutorialStepId[];
   missionsCycleKeys: Record<MissionPeriod, string>;
   missions: MissionProgressItem[];
   records: {
@@ -421,7 +480,8 @@ export interface HudSnapshot {
   remainingMissionEnemies: number;
   timeRemainingSec: number;
   biome: BiomeType;
-  weather: WeatherType;
+  weather: SeasonEnvironmentType;
+  visibilityPct: number; // 100 clear, lower in dense fog / blizzard
   bossActive: boolean;
   bossName: string;
   bossHealth: number;
